@@ -183,6 +183,8 @@ module Zip
       end
       raise Error, 'Zip consistency problem while reading central directory entry' if eof || io.eof?
 
+      init_local_header_budget(io)
+
       @entry_set = EntrySet.new
       @size.times do
         entry = Entry.read_c_dir_entry(io)
@@ -205,12 +207,33 @@ module Zip
       end
     end
 
+    # In a well-formed archive local headers do not overlap, so the total
+    # size of all of the local headers cannot be more than the size of the
+    # archive itself. Track this while reading local headers so that a small
+    # archive cannot cause the same data to be read and stored repeatedly.
+    def init_local_header_budget(io)
+      io_save = io.tell
+      io.seek(0, IO::SEEK_END)
+      @local_header_budget = io.tell
+      io.seek(io_save, IO::SEEK_SET)
+    end
+
+    def consume_local_header_budget(length)
+      @local_header_budget -= length
+      return unless @local_header_budget.negative?
+
+      raise Error, 'Zip consistency problem: local headers exceed archive size'
+    end
+
     def read_local_extra_field(io)
       buf = io.read(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) || ''
       return '' unless buf.bytesize == ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH
 
       head, _, _, _, _, _, _, _, _, _, n_len, e_len = buf.unpack('VCCvvvvVVVvv')
       return '' unless head == ::Zip::LOCAL_ENTRY_SIGNATURE
+
+      # Check before reading the extra field, so it is never allocated.
+      consume_local_header_budget(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH + n_len + e_len)
 
       io.seek(n_len, IO::SEEK_CUR) # Skip over the entry name.
       io.read(e_len)
