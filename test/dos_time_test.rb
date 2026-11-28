@@ -102,7 +102,7 @@ class DOSTimeTest < Minitest::Test
   end
 
   def test_comparison_with_a_non_time
-    refute(@dos_time == nil)
+    refute_nil(@dos_time)
     refute(@dos_time == 'not a time')
     refute(@dos_time == 42)
     refute([@dos_time].include?(nil))
