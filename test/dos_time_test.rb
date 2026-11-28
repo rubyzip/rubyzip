@@ -98,7 +98,16 @@ class DOSTimeTest < Minitest::Test
 
   def test_comparison
     time = Time.new(2022, 1, 1, 12, 0, 0)
+    time1 = Time.new(2022, 1, 1, 12, 0, 1)
+    time2 = Time.new(2022, 1, 1, 12, 0, 2)
+
     assert_equal(0, @dos_time <=> time)
+    assert_equal(0, @dos_time <=> time1)
+    assert_equal(-1, @dos_time <=> time2)
+
+    assert(@dos_time == time)
+    assert(@dos_time == time1)
+    refute(@dos_time == time2)
   end
 
   def test_comparison_with_a_non_time
