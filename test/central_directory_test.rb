@@ -3,6 +3,8 @@
 require_relative 'test_helper'
 
 class ZipCentralDirectoryTest < Minitest::Test
+  DOS_DATE = 0x21 # 1980-01-01.
+
   def teardown
     ::Zip.reset!
   end
@@ -205,5 +207,68 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert(cdir3 != cdir4)
 
     assert(cdir3 != 'hello')
+  end
+
+  def test_read_entries_sharing_a_large_local_header_raises
+    data = archive_with_shared_local_header(64, unknown_extra_field(65_531))
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  def test_read_entries_sharing_an_empty_local_header
+    data = archive_with_shared_local_header(64, ''.b)
+    zip_file = ::Zip::File.open_buffer(::StringIO.new(data))
+
+    assert_equal 64, zip_file.entries.size
+  end
+
+  def test_read_entries_sharing_a_small_local_header
+    data = archive_with_shared_local_header(2, unknown_extra_field(16))
+    zip_file = ::Zip::File.open_buffer(::StringIO.new(data))
+
+    assert_equal 2, zip_file.entries.size
+  end
+
+  def test_read_entries_with_overlapping_local_headers_raises
+    # Local headers nested inside a single region, each of which has an
+    # extra field that runs to the end of that region.
+    region = "\0".b * 65_000
+    offsets = (0...(region.bytesize - 2048)).step(64).map do |offset|
+      extra_length = region.bytesize - offset - 31
+      region[offset, 31] = local_header(extra_length)
+      offset
+    end
+
+    central = offsets.each_with_index.map { |offset, i| central_header(format('%05d', i), offset) }.join
+    data = region + central + eocd(offsets.size, central.bytesize, region.bytesize)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  private
+
+  def unknown_extra_field(length)
+    "\x77\x77".b + [length].pack('v') + ("\0".b * length)
+  end
+
+  # A local header for a one-byte name, 'a', with no data.
+  def local_header(extra_length)
+    "PK\x03\x04".b +
+      [20, 0, 0, 0, DOS_DATE, 0, 0, 0, 1, extra_length].pack('vvvvvVVVvv') + 'a'.b
+  end
+
+  def central_header(name, offset)
+    "PK\x01\x02".b +
+      [20, 20, 0, 0, 0, DOS_DATE, 0, 0, 0, name.bytesize, 0, 0, 0, 0, 0, offset].pack('vvvvvvVVVvvvvvVV') + name
+  end
+
+  def eocd(count, size, offset)
+    "PK\x05\x06".b + [0, 0, count, count, size, offset, 0].pack('vvvvVVv')
+  end
+
+  def archive_with_shared_local_header(count, extra)
+    local = local_header(extra.bytesize) + extra
+    central = (0...count).map { |i| central_header(format('%05d', i), 0) }.join
+    local + central + eocd(count, central.bytesize, local.bytesize)
   end
 end

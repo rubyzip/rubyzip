@@ -170,8 +170,9 @@ module Zip
       io = if @current_entry.encrypted?
              raise Error, 'A password is required to decode this zip file.' if @decrypter.nil?
 
-             get_decrypted_io
+             @decrypted_io = get_decrypted_io
            else
+             @decrypted_io = nil
              @archive_io
            end
 
@@ -193,6 +194,7 @@ module Zip
       if @decrypter.kind_of?(::Zip::AESDecrypter)
         compressed_size -= @decrypter.header_bytesize
         compressed_size -= ::Zip::AESEncryption::AUTHENTICATION_CODE_LENGTH
+        check_aes_sizes(compressed_size)
       end
 
       ::Zip::DecryptedIo.new(@archive_io, @decrypter, compressed_size)
@@ -200,14 +202,6 @@ module Zip
 
     def get_decompressor(io) # :nodoc:
       return ::Zip::NullDecompressor if @current_entry.nil?
-
-      decompressed_size =
-        if @current_entry.incomplete? && @current_entry.crc == 0 &&
-           @current_entry.size == 0 && @complete_entry
-          @complete_entry.size
-        else
-          @current_entry.size
-        end
 
       decompressor_class = ::Zip::Decompressor.find_by_compression_method(
         @current_entry.compression_method
@@ -219,12 +213,45 @@ module Zip
       decompressor_class.new(io, decompressed_size)
     end
 
+    def decompressed_size # :nodoc:
+      if @current_entry.incomplete? && @current_entry.crc == 0 &&
+         @current_entry.size == 0 && @complete_entry
+        @complete_entry.size
+      else
+        @current_entry.size
+      end
+    end
+
     def produce_input(maxlen = CHUNK_SIZE) # :nodoc:
-      @decompressor.read(maxlen)
+      output = @decompressor.read(maxlen)
+      verify_entry_integrity
+      output
     end
 
     def input_finished? # :nodoc:
+      verify_entry_integrity
       @decompressor.eof?
+    end
+
+    private
+
+    # The sizes in the entry headers are not covered by the AES
+    # authentication code, so make sure that they are consistent with each
+    # other before trusting them.
+    def check_aes_sizes(payload_size)
+      raise Error, 'Invalid AES encrypted entry size' if payload_size.negative?
+      return unless @current_entry.compression_method == ::Zip::COMPRESSION_METHOD_STORE
+
+      # Stored data is the same size as its encrypted form.
+      raise Error, 'Invalid AES encrypted entry size' if payload_size != decompressed_size
+    end
+
+    # The decompressor decides when it has reached the end of an entry, based
+    # on data that is not covered by any integrity check, so once it has
+    # finished, make sure that all of the encrypted data has been consumed
+    # and verified.
+    def verify_entry_integrity
+      @decrypted_io.finish! if @decrypted_io && @decompressor.eof?
     end
   end
 end
