@@ -1,3 +1,13 @@
+# 3.7.1 (2026-11-29)
+
+- Bound the total local header data read when loading the central directory.
+- Tighten AES entry handling in `InputStream` and `DecryptedIo`.
+- Bound Inflater memory use on highly compressible entries. [#681](https://github.com/rubyzip/rubyzip/pull/681)
+
+Tooling/internal:
+
+- Refine AGENTS.md.
+
 # 3.7.0 (2026-09-18)
 
 - Add AES Encryption. [#678](https://github.com/rubyzip/rubyzip/pull/678)
