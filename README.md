@@ -13,7 +13,7 @@ Rubyzip is a ruby library for reading and writing zip files.
 
 ### Reporting security issues with this library
 
-If you think you have found a security issue with this library, please don't submit a public issue or PR. Please see [SECURITY.md](https://github.com/rubyzip/rubyzip/SECURITY.md) in this repository for details on how to report responsibly. Thank you.
+If you think you have found a security issue with this library, please don't submit a public issue or PR. Please see [our security policy](https://github.com/rubyzip/rubyzip/security/policy) (or SECURITY.md in this repository) for details on how to report privately and responsibly. Thank you.
 
 ### Updating to version 3.0
 
