@@ -378,6 +378,7 @@ module Zip
       # Partition the entries into directories and non-directories, so that
       # directories are created first.
       dirs, others = entries.partition(&:directory?)
+      created_dirs = []
 
       (dirs + others).each do |entry|
         if entry.symlink?
@@ -386,20 +387,20 @@ module Zip
         end
 
         apply_restore_options(entry)
-        # A directory's permissions and times are set after its contents are
-        # written, so a read-only directory can still be filled.
         if entry.directory?
-          entry.restore_permissions = false
-          entry.restore_times = false
+          extract_all_directory(entry, destination_directory, created_dirs, &block)
+        else
+          entry.extract(entry.name, destination_directory:     destination_directory,
+                                    create_parent_directories: true, &block)
         end
-        entry.extract(entry.name, destination_directory:     destination_directory,
-                                  create_parent_directories: true, &block)
       end
 
-      dirs.sort_by { |entry| -entry.name.length }.each do |entry|
+      # Children are processed before their parents (longer paths first).
+      created_dirs.sort_by { |_, path| -path.length }.each do |entry, path|
         apply_restore_options(entry)
-        path = ::File.join(::File.absolute_path(destination_directory), entry.name)
-        entry.set_extra_attributes_on_path(path) if ::File.directory?(path)
+        next if ::File.symlink?(path) || !::File.directory?(path)
+
+        entry.set_extra_attributes_on_path(path)
       end
 
       self
@@ -491,6 +492,22 @@ module Zip
       entry.restore_ownership   = @restore_ownership
       entry.restore_permissions = @restore_permissions
       entry.restore_times       = @restore_times
+    end
+
+    # Extracts a directory entry for `extract_all`. A directory's permissions
+    # and times are set after its contents are written, so a read-only
+    # directory can still be filled. Only directories that are created here,
+    # inside `destination_directory`, are recorded in `created_dirs` for that;
+    # anything that already exists (including symlinks) is left alone.
+    def extract_all_directory(entry, destination_directory, created_dirs, &block)
+      path = entry.safe_extract_path(destination_directory)
+      new_dir = !path.nil? && !::File.exist?(path) && !::File.symlink?(path)
+
+      entry.restore_permissions = false
+      entry.restore_times = false
+      entry.extract(entry.name, destination_directory: destination_directory, &block)
+
+      created_dirs << [entry, path] if new_dir && ::File.directory?(path)
     end
 
     # Resolves +entry+ to an Array of the Zip::Entry objects it refers to:

@@ -8,12 +8,17 @@ class ZipFileExtractAllTest < Minitest::Test
   DEST_DIR = 'test/data/generated/extract_all_dest'
   NO_DIRS_ZIP = 'test/data/generated/extract_all_no_dirs.zip'
   SYMLINK_ZIP = 'test/data/path_traversal/jwilk/dirsymlink.zip'
+  DIR_ATTRS_ZIP = 'test/data/generated/extract_all_dir_attrs.zip'
+  OUTSIDE_DIR = 'test/data/generated/extract_all_outside'
+  OLD_TIME = Time.utc(2001, 2, 3, 4, 5, 6)
 
   def setup
     FileUtils.rm_rf(SRC_DIR)
     FileUtils.rm_rf(DEST_DIR)
+    FileUtils.rm_rf(OUTSIDE_DIR)
     FileUtils.rm_f(ZIP_PATH)
     FileUtils.rm_f(NO_DIRS_ZIP)
+    FileUtils.rm_f(DIR_ATTRS_ZIP)
 
     FileUtils.mkdir_p(::File.join(SRC_DIR, 'subdir'))
     FileUtils.mkdir_p(::File.join(SRC_DIR, 'empty_subdir'))
@@ -96,6 +101,48 @@ class ZipFileExtractAllTest < Minitest::Test
     ::File.chmod(0o755, extracted) if extracted && ::File.directory?(extracted)
   end
 
+  def test_extract_all_does_not_set_attributes_on_directory_outside_destination
+    skip 'Unix permissions only' if Zip::RUNNING_ON_WINDOWS
+
+    FileUtils.mkdir_p(DEST_DIR)
+    victim = prepare_outside_dir
+    write_dir_attrs_zip('../extract_all_outside/')
+
+    assert_output('', /WARNING: skipped extracting '\.\.\/extract_all_outside\/'/) do
+      Zip::File.open(DIR_ATTRS_ZIP) { |zf| zf.extract_all(DEST_DIR) }
+    end
+
+    assert_unchanged_dir(victim)
+    assert_equal 'hello', ::File.read(::File.join(DEST_DIR, 'readme.txt'))
+  end
+
+  def test_extract_all_does_not_set_attributes_through_existing_symlink
+    skip 'Unix permissions only' if Zip::RUNNING_ON_WINDOWS
+
+    FileUtils.mkdir_p(DEST_DIR)
+    victim = prepare_outside_dir
+    ::File.symlink(::File.absolute_path(victim), ::File.join(DEST_DIR, 'link'))
+    write_dir_attrs_zip('link/')
+
+    Zip::File.open(DIR_ATTRS_ZIP) { |zf| zf.extract_all(DEST_DIR) }
+
+    assert_unchanged_dir(victim)
+  end
+
+  def test_extract_all_does_not_set_attributes_on_existing_directory
+    skip 'Unix permissions only' if Zip::RUNNING_ON_WINDOWS
+
+    existing = ::File.join(DEST_DIR, 'existing')
+    FileUtils.mkdir_p(existing)
+    ::File.chmod(0o755, existing)
+    ::File.utime(OLD_TIME, OLD_TIME, existing)
+    write_dir_attrs_zip('existing/', perms: 0o700)
+
+    Zip::File.open(DIR_ATTRS_ZIP) { |zf| zf.extract_all(DEST_DIR) }
+
+    assert_unchanged_dir(existing)
+  end
+
   def test_extract_all_exists_overwrite_via_block
     FileUtils.mkdir_p(DEST_DIR)
     ::File.write(::File.join(DEST_DIR, 'top.txt'), 'pre-existing')
@@ -110,5 +157,33 @@ class ZipFileExtractAllTest < Minitest::Test
 
     assert called
     assert_equal 'top level file', ::File.read(::File.join(DEST_DIR, 'top.txt'))
+  end
+
+  private
+
+  def prepare_outside_dir
+    FileUtils.mkdir_p(OUTSIDE_DIR)
+    ::File.chmod(0o755, OUTSIDE_DIR)
+    ::File.utime(OLD_TIME, OLD_TIME, OUTSIDE_DIR)
+    OUTSIDE_DIR
+  end
+
+  # An archive with a single directory entry, carrying permissions and a time
+  # that differ from those of the target directory, plus a regular file.
+  def write_dir_attrs_zip(dir_name, perms: 0o777)
+    Zip::OutputStream.open(DIR_ATTRS_ZIP) do |zos|
+      entry = Zip::Entry.new(DIR_ATTRS_ZIP, dir_name)
+      entry.unix_perms = perms
+      entry.time = Zip::DOSTime.new(1999, 1, 1, 0, 0, 0)
+      zos.put_next_entry(entry)
+      zos.put_next_entry('readme.txt')
+      zos.write('hello')
+    end
+  end
+
+  def assert_unchanged_dir(path)
+    stat = ::File.stat(path)
+    assert_equal 0o755, stat.mode & 0o7777
+    assert_equal OLD_TIME, stat.mtime
   end
 end

@@ -311,11 +311,12 @@ module Zip
     # which have no such earlier-entry to skip past, opt into this.
     def extract(entry_path = @name, destination_directory: '.',
                 create_parent_directories: false, &block)
-      dest_dir = ::File.absolute_path(destination_directory || '.')
-      extract_path = ::File.absolute_path(::File.join(dest_dir, entry_path))
+      extract_path = safe_extract_path(destination_directory, entry_path)
 
-      unless extract_path.start_with?(dest_dir + ::File::SEPARATOR) || dest_dir == ::File::SEPARATOR
-        warn "WARNING: skipped extracting '#{@name}' to '#{extract_path}' as unsafe."
+      if extract_path.nil?
+        dest_dir = ::File.absolute_path(destination_directory || '.')
+        unsafe_path = ::File.absolute_path(::File.join(dest_dir, entry_path))
+        warn "WARNING: skipped extracting '#{@name}' to '#{unsafe_path}' as unsafe."
         return self
       end
 
@@ -327,6 +328,15 @@ module Zip
 
       __send__(:"create_#{ftype}", extract_path, &block)
       self
+    end
+
+    # Returns the absolute path that `entry_path` would be extracted to within
+    # `destination_directory`, or nil if that path would fall outside of it.
+    def safe_extract_path(destination_directory = '.', entry_path = @name) # :nodoc:
+      dest_dir = ::File.absolute_path(destination_directory || '.')
+      path = ::File.absolute_path(::File.join(dest_dir, entry_path))
+
+      path if path.start_with?(dest_dir + ::File::SEPARATOR) || dest_dir == ::File::SEPARATOR
     end
 
     def to_s # :nodoc:
