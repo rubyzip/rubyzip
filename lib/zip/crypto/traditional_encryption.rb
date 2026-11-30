@@ -17,6 +17,14 @@ module Zip
       0x0001 | 0x0008
     end
 
+    # CRC-32 table, so that encrypt and decrypt can update the keys without
+    # a Zlib.crc32 call and a one-byte String for each byte.
+    CRC_TABLE = Array.new(256) do |n|
+      8.times { n = n.odd? ? 0xedb88320 ^ (n >> 1) : n >> 1 }
+      n
+    end.freeze
+    private_constant :CRC_TABLE
+
     protected
 
     def reset_keys!
@@ -38,6 +46,13 @@ module Zip
       temp = (@key2 & 0xffff) | 2
       ((temp * (temp ^ 1)) >> 8) & 0xff
     end
+
+    # Keeps the keys in the same form that update_keys gives them.
+    def store_keys(key0, key1, key2)
+      @key0 = key0 - 0x100000000
+      @key1 = key1
+      @key2 = key2 - 0x100000000
+    end
   end
 
   class TraditionalEncrypter < Encrypter # :nodoc:
@@ -54,7 +69,21 @@ module Zip
     end
 
     def encrypt(data)
-      data.unpack('C*').map { |x| encode x }.pack('C*')
+      return ''.b if data.empty?
+
+      key0 = @key0 & 0xffffffff
+      key1 = @key1
+      key2 = @key2 & 0xffffffff
+      result = String.new(capacity: data.bytesize, encoding: Encoding::BINARY)
+      data.each_byte do |num|
+        temp = (key2 & 0xffff) | 2
+        result << (num ^ (((temp * (temp ^ 1)) >> 8) & 0xff))
+        key0 = (key0 >> 8) ^ CRC_TABLE[(key0 ^ num) & 0xff]
+        key1 = (((key1 + (key0 & 0xff)) * 134_775_813) + 1) & 0xffffffff
+        key2 = (key2 >> 8) ^ CRC_TABLE[(key2 ^ (key1 >> 24)) & 0xff]
+      end
+      store_keys(key0, key1, key2)
+      result
     end
 
     def data_descriptor(crc32, compressed_size, uncompressed_size)
@@ -78,7 +107,22 @@ module Zip
     include TraditionalEncryption
 
     def decrypt(data)
-      data.unpack('C*').map { |x| decode x }.pack('C*')
+      return ''.b if data.empty?
+
+      key0 = @key0 & 0xffffffff
+      key1 = @key1
+      key2 = @key2 & 0xffffffff
+      result = String.new(capacity: data.bytesize, encoding: Encoding::BINARY)
+      data.each_byte do |num|
+        temp = (key2 & 0xffff) | 2
+        byte = num ^ (((temp * (temp ^ 1)) >> 8) & 0xff)
+        result << byte
+        key0 = (key0 >> 8) ^ CRC_TABLE[(key0 ^ byte) & 0xff]
+        key1 = (((key1 + (key0 & 0xff)) * 134_775_813) + 1) & 0xffffffff
+        key2 = (key2 >> 8) ^ CRC_TABLE[(key2 ^ (key1 >> 24)) & 0xff]
+      end
+      store_keys(key0, key1, key2)
+      result
     end
 
     def reset!(header)
