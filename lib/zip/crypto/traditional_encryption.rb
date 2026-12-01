@@ -77,16 +77,10 @@ module Zip
       @key2 = ~Zlib.crc32((@key1 >> 24).chr, ~@key2)
     end
 
-    def decrypt_byte
-      temp = (@key2 & 0xffff) | 2
-      ((temp * (temp ^ 1)) >> 8) & 0xff
-    end
-
-    # Keeps the keys in the same form that update_keys gives them.
     def store_keys(key0, key1, key2)
-      @key0 = key0 - 0x100000000
+      @key0 = key0
       @key1 = key1
-      @key2 = key2 - 0x100000000
+      @key2 = key2
     end
   end
 
@@ -94,13 +88,14 @@ module Zip
     include TraditionalEncryption
 
     def header(mtime)
-      [].tap do |header|
+      bytes = [].tap do |header|
         (header_bytesize - 2).times do
           header << SecureRandom.rand(0..255)
         end
         header << (mtime.to_binary_dos_time & 0xff)
         header << (mtime.to_binary_dos_time >> 8)
-      end.map { |x| encode x }.pack('C*')
+      end
+      encrypt(bytes.pack('C*'))
     end
 
     def encrypt(data)
@@ -128,14 +123,6 @@ module Zip
     def reset!
       reset_keys!
     end
-
-    private
-
-    def encode(num)
-      t = decrypt_byte
-      update_keys(num.chr)
-      t ^ num
-    end
   end
 
   class TraditionalDecrypter < Decrypter # :nodoc:
@@ -162,20 +149,10 @@ module Zip
 
     def reset!(header)
       reset_keys!
-      header.each_byte do |x|
-        decode x
-      end
+      decrypt(header)
     end
 
     def check_integrity!(_io); end
-
-    private
-
-    def decode(num)
-      num ^= decrypt_byte
-      update_keys(num.chr)
-      num
-    end
   end
 end
 
