@@ -48,6 +48,15 @@ class TraditionalEncrypterTest < Minitest::Test
       assert_equal c, @encrypter.encrypt('a')
     end
   end
+
+  def test_non_ascii_password
+    encrypter = ::Zip::TraditionalEncrypter.new("p\u00e4ss\u00f8rd")
+    header = [21, 232, 20, 176, 51, 69, 68, 3, 53, 252, 21, 182].pack('C*')
+    SecureRandom.stub(:rand, 1) do
+      assert_equal header, encrypter.header(@mtime)
+    end
+    assert_equal [229, 227, 185, 102, 15, 68, 4, 85, 148, 59].pack('C*'), encrypter.encrypt('a' * 10)
+  end
 end
 
 class TraditionalDecrypterTest < Minitest::Test
@@ -80,5 +89,11 @@ class TraditionalDecrypterTest < Minitest::Test
     [100, 218, 7, 114, 226, 82, 62, 93, 224, 62].map(&:chr).each do |c|
       assert_equal 'a', @decrypter.decrypt(c)
     end
+  end
+
+  def test_non_ascii_password
+    decrypter = ::Zip::TraditionalDecrypter.new("p\u00e4ss\u00f8rd")
+    decrypter.reset!([21, 232, 20, 176, 51, 69, 68, 3, 53, 252, 21, 182].pack('C*'))
+    assert_equal 'a' * 10, decrypter.decrypt([229, 227, 185, 102, 15, 68, 4, 85, 148, 59].pack('C*'))
   end
 end

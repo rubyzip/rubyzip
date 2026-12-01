@@ -17,8 +17,9 @@ module Zip
       0x0001 | 0x0008
     end
 
-    # CRC-32 table (polynomial 0xedb88320), so that encrypt and decrypt can
-    # update the keys without a Zlib.crc32 call and a one-byte String for each byte.
+    # CRC-32 table (polynomial 0xedb88320) used for all key updates, avoiding
+    # a Zlib.crc32 call and a one-byte String for each byte. Keys stay in the
+    # range 0..0xffffffff.
     CRC_TABLE = [ # rubocop:disable Metrics/CollectionLiteralLength
       0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419, 0x706af48f, 0xe963a535,
       0x9e6495a3, 0x0edb8832, 0x79dcb8a4, 0xe0d5e91e, 0x97d2d988, 0x09b64c2b, 0x7eb17cbd,
@@ -67,14 +68,14 @@ module Zip
       @key1 = 0x23456789
       @key2 = 0x34567890
       @password.each_byte do |byte|
-        update_keys(byte.chr)
+        update_keys(byte)
       end
     end
 
-    def update_keys(num)
-      @key0 = ~Zlib.crc32(num, ~@key0)
+    def update_keys(byte)
+      @key0 = (@key0 >> 8) ^ CRC_TABLE[(@key0 ^ byte) & 0xff]
       @key1 = (((@key1 + (@key0 & 0xff)) * 134_775_813) + 1) & 0xffffffff
-      @key2 = ~Zlib.crc32((@key1 >> 24).chr, ~@key2)
+      @key2 = (@key2 >> 8) ^ CRC_TABLE[(@key2 ^ (@key1 >> 24)) & 0xff]
     end
 
     def store_keys(key0, key1, key2)
@@ -101,9 +102,9 @@ module Zip
     def encrypt(data)
       return ''.b if data.empty?
 
-      key0 = @key0 & 0xffffffff
+      key0 = @key0
       key1 = @key1
-      key2 = @key2 & 0xffffffff
+      key2 = @key2
       result = String.new(capacity: data.bytesize, encoding: Encoding::BINARY)
       data.each_byte do |num|
         temp = (key2 & 0xffff) | 2
@@ -131,9 +132,9 @@ module Zip
     def decrypt(data)
       return ''.b if data.empty?
 
-      key0 = @key0 & 0xffffffff
+      key0 = @key0
       key1 = @key1
-      key2 = @key2 & 0xffffffff
+      key2 = @key2
       result = String.new(capacity: data.bytesize, encoding: Encoding::BINARY)
       data.each_byte do |num|
         temp = (key2 & 0xffff) | 2
