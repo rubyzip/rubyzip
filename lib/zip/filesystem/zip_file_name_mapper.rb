@@ -71,10 +71,22 @@ module Zip
       end
 
       def expand_path(path)
-        expanded = path.start_with?('/') ? path.dup : ::File.join(@pwd, path)
-        expanded.gsub!(/\/\.(\/|$)/, '')
-        expanded.gsub!(/[^\/]+\/\.\.(\/|$)/, '')
-        expanded.empty? ? '/' : expanded
+        expanded = path.start_with?('/') ? path : ::File.join(@pwd, path)
+        segments = []
+        expanded.split('/').each do |segment|
+          case segment
+          when '', '.'
+            next
+          when '..'
+            segments.pop
+          else
+            segments << segment
+          end
+        end
+
+        # Keep a trailing slash, as it can mark a directory entry.
+        trailing = !segments.empty? && expanded.end_with?('/') ? '/' : ''
+        "/#{segments.join('/')}#{trailing}"
       end
 
       private
