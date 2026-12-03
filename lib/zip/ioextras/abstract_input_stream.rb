@@ -7,7 +7,7 @@ module Zip
     # Implements many of the convenience methods of IO
     # such as gets, getc, read, readline and readlines
     # depends on: input_finished?, produce_input and read
-    module AbstractInputStream
+    module AbstractInputStream # rubocop:disable Metrics/ModuleLength
       include Enumerable
       include FakeIO
 
@@ -128,6 +128,8 @@ module Zip
           sep   = $INPUT_RECORD_SEPARATOR
         elsif sep&.empty?
           sep = "#{$INPUT_RECORD_SEPARATOR}#{$INPUT_RECORD_SEPARATOR}"
+          paragraph_mode = true
+          skip_line_separators
         end
 
         encoding = @internal_encoding || @external_encoding
@@ -153,6 +155,7 @@ module Zip
         @lineno = @lineno.next
         @pos += cut_index
         data = @output_buffer.slice!(0, cut_index)
+        skip_line_separators if paragraph_mode && sep_index && cut_index == sep_index + sep.bytesize
         data&.chomp!(sep) if chomp
         data&.force_encoding(encoding)
       end
@@ -215,6 +218,22 @@ module Zip
 
       # Alias for compatibility. Remove for version 4.
       alias eof eof? # :nodoc:
+
+      private
+
+      # In paragraph mode `IO#gets` treats any run of line separators as a
+      # single paragraph break, so the extra ones are consumed, not returned.
+      def skip_line_separators
+        separators = /\A(?:#{Regexp.escape($INPUT_RECORD_SEPARATOR)})+/n
+
+        loop do
+          @output_buffer << produce_input while @output_buffer.empty? && !input_finished?
+          break unless (skipped = @output_buffer[separators])
+
+          @output_buffer.slice!(0, skipped.bytesize)
+          @pos += skipped.bytesize
+        end
+      end
     end
   end
 end

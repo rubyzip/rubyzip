@@ -166,6 +166,27 @@ class AbstractInputStreamTest < Minitest::Test
     assert_nil(io.gets(''))
   end
 
+  def test_gets_with_empty_string_separator_skips_extra_newlines
+    io = TestAbstractInputStream.new("\n\nfirst\n\n\n\nsecond\nline\n\n\n")
+
+    assert_equal("first\n\n", io.gets(''))
+    assert_equal(1, io.lineno)
+    assert_equal(11, io.pos)
+
+    assert_equal("second\nline\n\n", io.gets(''))
+    assert_equal(2, io.lineno)
+    assert_equal(25, io.pos)
+
+    assert_predicate(io, :eof?)
+    assert_nil(io.gets(''))
+  end
+
+  def test_readlines_with_empty_string_separator_and_chomp
+    io = TestAbstractInputStream.new("\nfirst\n\n\nsecond\n\n\n\nthird")
+
+    assert_equal(%w[first second third], io.readlines('', chomp: true))
+  end
+
   def test_gets_with_chomp
     line_tests_with_chomp
   end
