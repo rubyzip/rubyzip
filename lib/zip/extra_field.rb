@@ -36,7 +36,7 @@ module Zip
       while i < binstr.bytesize
         id  = binstr[i, 2]
         len = binstr[i + 2, 2].to_s.unpack1('v')
-        if id && ID_MAP.member?(id)
+        if id && len && ID_MAP.member?(id)
           extra_field_type_exist(binstr, id, len, i)
         elsif id
           break unless extra_field_type_unknown(binstr, len, i, local)
