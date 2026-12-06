@@ -148,6 +148,10 @@ module Zip
     # Unpack the EOCD and return a boolean indicating whether this header is
     # complete without needing Zip64 extensions.
     def unpack_e_o_c_d(buffer) # :nodoc:
+      if buffer.bytesize < STATIC_EOCD_SIZE
+        raise Error, 'Zip end of central directory record is truncated'
+      end
+
       _, # END_OF_CD_SIG. We know we have this at this point.
       number_of_this_disk,
       number_of_disk_with_start_of_cdir,

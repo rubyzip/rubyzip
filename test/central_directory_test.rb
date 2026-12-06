@@ -245,6 +245,22 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
   end
 
+  def test_read_from_stream_with_truncated_eocd
+    data = StringIO.new
+    ::Zip::OutputStream.write_buffer(data) do |zos|
+      zos.put_next_entry('file.txt')
+      zos.write('contents')
+    end
+    data = data.string
+
+    # Cut the end of central directory record short, but leave its signature.
+    (1..(::Zip::CentralDirectory::STATIC_EOCD_SIZE - 4)).each do |cut|
+      assert_raises(::Zip::Error, "#{cut} bytes truncated") do
+        ::Zip::CentralDirectory.new.read_from_stream(StringIO.new(data[0, data.bytesize - cut]))
+      end
+    end
+  end
+
   private
 
   def unknown_extra_field(length)
