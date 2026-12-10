@@ -96,6 +96,39 @@ end
 
 You can generate a Zip archive in memory using `Zip::OutputStream.write_buffer`.
 
+### Creating a reproducible Zip file
+
+To make the archive bytes independent of file modification times and directory
+enumeration order, sort the input paths and give every entry the same timestamp.
+For example, this writes regular files without compression and with normalized
+Unix permissions:
+
+```ruby
+require 'pathname'
+require 'zip'
+
+root = Pathname('input')
+paths = Dir.glob(root.join('**', '*').to_s).select { |path| File.file?(path) }.sort
+fixed_time = Time.utc(1980, 1, 1)
+
+Zip::OutputStream.open('archive.zip', suppress_extra_fields: true) do |zip|
+  paths.each do |path|
+    name = Pathname(path).relative_path_from(root).to_s.tr(File::SEPARATOR, '/')
+    entry = Zip::Entry.new(nil, name, time: fixed_time,
+                           compression_method: Zip::Entry::STORED)
+    entry.fstype = Zip::FSTYPE_UNIX
+    entry.unix_perms = 0o644
+    zip.put_next_entry(entry)
+    zip.write(File.binread(path))
+  end
+end
+```
+
+This example intentionally stores entries without compression. If you use
+Deflate instead, identical output also depends on the compressor implementation
+and version. Reproducibility further requires the same file contents and entry
+names; normalize any other metadata your workflow preserves.
+
 ### Suppressing extra fields
 
 If you wish to suppress extra fields from being added to your entries, you can do so by passing the `suppress_extra_fields` parameter to any of the archive opening calls within `Zip::File` or `Zip::OutputStream`, e.g.:
