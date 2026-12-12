@@ -286,6 +286,24 @@ class FileNonmutatingTest < Minitest::Test
       assert_equal('/dir1/file12', zf.file.expand_path('file12'))
       assert_equal('/', zf.file.expand_path('..'))
       assert_equal('/dir2/dir21', zf.file.expand_path('../dir2/dir21'))
+      assert_equal('/dir1/file12', zf.file.expand_path('./file12'))
+      assert_equal('/dir1/dir11/file111', zf.file.expand_path('dir11/./file111'))
+      assert_equal('/dir1/file12', zf.file.expand_path('dir11/./../file12'))
+      assert_equal('/dir2/file21', zf.file.expand_path('dir11/../../dir2/dir21/../file21'))
+      assert_equal('/file1', zf.file.expand_path('../../file1'))
+      assert_equal('/dir1/dir11/', zf.file.expand_path('./dir11/'))
+    end
+  end
+
+  def test_read_with_dot_segments
+    ::Zip::File.open('test/data/zipWithDirs.zip') do |zf|
+      expected = zf.file.read('dir1/file12')
+      assert_equal(expected, zf.file.read('./dir1/file12'))
+      assert_equal(expected, zf.file.read('dir1/./file12'))
+      assert_equal(expected, zf.file.read('dir1/dir11/../file12'))
+      assert_equal(expected, zf.file.read('dir2/dir21/dir221/../../../dir1/file12'))
+      assert(zf.file.exist?('./file1'))
+      assert_equal(%w[dir11 file11 file12].sort, zf.dir.entries('./dir1').sort)
     end
   end
 
