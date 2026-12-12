@@ -41,6 +41,25 @@ class ZipExtraFieldTest < Minitest::Test
     assert_nil(ut.mtime)
   end
 
+  def test_known_field_id_without_size
+    # A known field ID followed by fewer than two bytes can't hold a size,
+    # so it is kept as unknown data rather than raising.
+    ['UT', "UT\x01", "\x01\x00\x01"].each do |str|
+      extra = ::Zip::ExtraField.new(str)
+
+      assert_equal([:unknown], extra.keys)
+      assert_equal(str.b, extra[:unknown].to_c_dir_bin.b)
+    end
+  end
+
+  def test_known_field_after_valid_field_without_size
+    ut = "UT\x05\x00\x01\x00\x00\x00\x00"
+    extra = ::Zip::ExtraField.new("#{ut}UT\x01")
+
+    assert_equal([:universaltime, :unknown].sort, extra.keys.sort)
+    assert_equal("UT\x01".b, extra[:unknown].to_c_dir_bin.b)
+  end
+
   def test_ntfs
     str = +"\x0A\x00 \x00\x00\x00\x00\x00\x01\x00\x18\x00\xC0\x81\x17\xE8B\xCE\xCF\x01\xC0\x81\x17\xE8B\xCE\xCF\x01\xC0\x81\x17\xE8B\xCE\xCF\x01"
     extra = ::Zip::ExtraField.new(str)
