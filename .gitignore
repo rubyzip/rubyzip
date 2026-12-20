@@ -13,3 +13,4 @@ html/
 pkg/
 .ruby-gemset
 .ruby-version
+.claude/
