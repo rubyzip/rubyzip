@@ -236,6 +236,7 @@ module Zip
         raise if @output_buffer_pos.zero?
 
         compact_output_buffer
+        @output_buffer.force_encoding(@output_buffer.encoding)
         @output_buffer.index(sep, 0)
       end
 
