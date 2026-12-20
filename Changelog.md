@@ -1,3 +1,25 @@
+# 3.8.0 (2026-12-20)
+
+- Update `OutputStream` to allow duplicate entry names.
+- Update `File` to allow duplicate entry names.
+- Apply the File's restore options in extract(entry) and extract_all. [#685](https://github.com/rubyzip/rubyzip/pull/685)
+- Set directory permissions and times after extract_all writes their contents. [#694](https://github.com/rubyzip/rubyzip/pull/694)
+- Raise `Zip::Error` for truncated or damaged EOCD records. [#690](https://github.com/rubyzip/rubyzip/pull/690)
+
+Tooling/internal:
+
+- Update `EntrySet` to allow duplicate entry names.
+- Ensure `Zip::Filesystem` behaviour is preserved with duplicate entry names.
+- Fix the `OldUnix` extra field to allow optional ownership data. [#684](https://github.com/rubyzip/rubyzip/pull/684)
+- Stop including the JRuby comparison shim on every Ruby. [#693](https://github.com/rubyzip/rubyzip/pull/693)
+- Add some extra `DOSTime` comparison tests.
+- Use a CRC-32 table in traditional encrypt and decrypt. [#696](https://github.com/rubyzip/rubyzip/pull/696)
+- Only set attributes on directories created by `extract_all`.
+- Report symlink types correctly through the filesystem adapter. [#688](https://github.com/rubyzip/rubyzip/pull/688)
+- Resolve `.` and `..` path segments correctly in the filesystem adapter. [#698](https://github.com/rubyzip/rubyzip/pull/698)
+- Keep known extra field IDs without a size as unknown data. [#700](https://github.com/rubyzip/rubyzip/pull/700)
+- Use read cursor in AbstractInputStream to avoid repeated front slicing. [#704](https://github.com/rubyzip/rubyzip/pull/704)
+
 # 3.7.1 (2026-11-29)
 
 - Bound the total local header data read when loading the central directory.
