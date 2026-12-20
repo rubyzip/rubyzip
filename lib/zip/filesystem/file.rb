@@ -197,9 +197,16 @@ module Zip
 
       def ftype(filename)
         entry = @mapped_zip.get_entry(filename)
-        return 'link' if entry.symlink?
 
-        entry.directory? ? 'directory' : 'file'
+        if entry.file?
+          'file'
+        elsif entry.directory?
+          'directory'
+        elsif entry.symlink?
+          'link'
+        else
+          raise StandardError, 'Unknown file type'
+        end
       end
 
       def readlink(_filename)
