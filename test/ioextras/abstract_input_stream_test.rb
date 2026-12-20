@@ -370,6 +370,82 @@ class AbstractInputStreamTest < Minitest::Test
     assert_equal(Encoding::UTF_8, io.gets&.encoding)
   end
 
+  def test_gets_read_ungetc_flush_with_cursor_across_chunks
+    lines = Array.new(40) { |i| "row-#{i},value-#{i}\n" }
+    io = TestAbstractInputStream.new(lines.join)
+
+    # Consume several lines inside the first 100-byte chunk so the internal cursor is non-zero
+    assert_equal(lines[0], io.gets)
+    assert_equal(lines[1], io.gets)
+    assert_equal(2, io.lineno)
+    assert_equal(lines[0].bytesize + lines[1].bytesize, io.pos)
+
+    # Partial read within the buffered chunk
+    prefix = lines[2][0, 4]
+    assert_equal(prefix, io.read(4))
+    assert_equal(lines[2][4..], io.gets)
+    assert_equal(3, io.lineno)
+
+    # ungetc while cursor is non-zero
+    io.ungetc('Z'.ord)
+    assert_equal("Z#{lines[3]}", io.gets)
+
+    # Read spanning across chunk boundary (>100 bytes) while cursor is non-zero
+    spanning = lines[4..12].join
+    assert_equal(spanning, io.read(spanning.bytesize))
+
+    # Consume lines spanning multiple chunks with chomp
+    rest = []
+    rest << io.gets(chomp: true) until io.eof?
+    assert_equal(lines[13..].map(&:chomp), rest)
+    assert_predicate(io, :eof?)
+    assert_nil(io.gets)
+  end
+
+  def test_flush_after_partial_gets
+    io = TestAbstractInputStream.new("first\nsecond\nthird\n")
+    assert_equal("first\n", io.gets)
+    assert_equal("second\nthird\n", io.flush)
+    assert_predicate(io, :eof?)
+    assert_equal('', io.flush)
+  end
+
+  def test_gets_utf8_separator_after_consuming_non_ascii_binary_bytes
+    io = TestAbstractInputStream.new("é\nascii".b)
+    assert_equal("é\n".b, io.gets)
+    assert_equal('ascii'.b, io.gets('§'))
+  end
+
+  def test_gets_and_read_with_multibyte_utf8_producer
+    io = TestAbstractInputStream.new("a\né")
+    assert_equal("a\n".b, io.gets)
+    assert_equal('é'.b, io.gets)
+    assert_equal(4, io.pos)
+
+    chunked_io = Class.new(TestAbstractInputStream) do
+      def produce_input(maxlen = 3)
+        super(maxlen || 3)
+      end
+    end.new("a\néX")
+    assert_equal("a\n".b, chunked_io.gets)
+    assert_equal('é'.b, chunked_io.read(2))
+  end
+
+  def test_read_negative_length_does_not_corrupt_cursor
+    io = TestAbstractInputStream.new("a\nbc\n")
+    assert_equal("a\n".b, io.gets)
+    assert_equal('', io.read(-1))
+    assert_raises(RangeError) { io.read(-(2**80)) }
+    assert_equal("bc\n".b, io.read)
+  end
+
+  def test_failed_read_concatenation_preserves_buffered_data
+    io = TestAbstractInputStream.new('é')
+    io.ungetc(255)
+    assert_raises(Encoding::CompatibilityError) { io.read(2) }
+    assert_equal("\xFF".b, io.read(1))
+  end
+
   private
 
   def line_tests(method_name: :gets)

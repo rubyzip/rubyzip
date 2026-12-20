@@ -7,7 +7,7 @@ module Zip
     # Implements many of the convenience methods of IO
     # such as gets, getc, read, readline and readlines
     # depends on: input_finished?, produce_input and read
-    module AbstractInputStream
+    module AbstractInputStream # rubocop:disable Metrics/ModuleLength
       include Enumerable
       include FakeIO
 
@@ -17,9 +17,10 @@ module Zip
       # `external_encoding:`, `internal_encoding:` and `encoding:`.
       def initialize(**opts)
         super
-        @lineno        = 0
-        @pos           = 0
-        @output_buffer = +''.b
+        @lineno            = 0
+        @pos               = 0
+        @output_buffer     = +''.b
+        @output_buffer_pos = 0
       end
 
       # Returns (or sets) the current line number in the decompressed
@@ -42,13 +43,15 @@ module Zip
       def read(maxlen = nil, out_string = nil) # rubocop:disable Metrics/PerceivedComplexity,Metrics/CyclomaticComplexity
         return (maxlen.nil? || maxlen.zero? ? '' : nil) if eof?
 
-        tbuf = if @output_buffer.bytesize > 0
-                 if maxlen && maxlen <= @output_buffer.bytesize
-                   @output_buffer.slice!(0, maxlen)
+        buffered = @output_buffer.bytesize - @output_buffer_pos
+        tbuf = if buffered > 0
+                 if maxlen && maxlen <= buffered
+                   consume_buffer(maxlen)
                  else
-                   maxlen -= @output_buffer.bytesize if maxlen
+                   maxlen -= buffered if maxlen
                    rbuf = produce_input(maxlen)
-                   out  = @output_buffer
+                   compact_output_buffer
+                   out = @output_buffer
                    out << rbuf if rbuf
                    @output_buffer = +''.b
                    out
@@ -115,7 +118,7 @@ module Zip
       #
       # Optional keyword argument `chomp` specifies whether line separators
       # are to be omitted.
-      def gets(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false) # rubocop:disable Metrics/AbcSize,Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity
+      def gets(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false) # rubocop:disable Metrics/AbcSize,Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity,Metrics/MethodLength
         if sep.nil?
           return nil if eof?
 
@@ -132,36 +135,45 @@ module Zip
 
         encoding = @internal_encoding || @external_encoding
 
-        buffer_index = 0
-        while (sep_index = @output_buffer.index(sep, buffer_index)).nil?
-          break if limit && @output_buffer.bytesize >= limit
+        buffer_index = @output_buffer_pos
+        while (sep_index = index_in_output_buffer(sep, buffer_index)).nil?
+          available = @output_buffer.bytesize - @output_buffer_pos
+          break if limit && available >= limit
 
           if input_finished?
-            return nil if @output_buffer.empty?
+            return nil if available.zero?
 
             @lineno = @lineno.next
-            @pos += @output_buffer.bytesize
+            @pos += available
+            compact_output_buffer
             return @output_buffer.slice!(0..).force_encoding(encoding)
           end
 
-          buffer_index = [buffer_index, @output_buffer.bytesize - sep.bytesize].max
+          compact_output_buffer
+          buffer_index = [@output_buffer.bytesize - sep.bytesize, 0].max
           @output_buffer << produce_input
         end
 
-        limit ||= @output_buffer.bytesize
-        cut_index = sep_index ? [sep_index + sep.bytesize, limit].min : limit
+        cut_length = if sep_index
+                       sep_len = sep_index - @output_buffer_pos + sep.bytesize
+                       limit && limit < sep_len ? limit : sep_len
+                     else
+                       limit || (@output_buffer.bytesize - @output_buffer_pos)
+                     end
         @lineno = @lineno.next
-        @pos += cut_index
-        data = @output_buffer.slice!(0, cut_index)
+        @pos += cut_length
+        data = consume_buffer(cut_length)
         data&.chomp!(sep) if chomp
         data&.force_encoding(encoding)
       end
 
       def ungetc(byte) # :nodoc:
+        compact_output_buffer
         @output_buffer = byte.chr + @output_buffer
       end
 
       def flush # :nodoc:
+        compact_output_buffer
         @output_buffer.slice!(0..)
       end
 
@@ -210,11 +222,44 @@ module Zip
       # otherwise. See Position documentation in the IO class for more
       # information.
       def eof?
-        @output_buffer.empty? && input_finished?
+        @output_buffer_pos >= @output_buffer.bytesize && input_finished?
       end
 
       # Alias for compatibility. Remove for version 4.
       alias eof eof? # :nodoc:
+
+      private
+
+      def index_in_output_buffer(sep, start)
+        @output_buffer.index(sep, start)
+      rescue Encoding::CompatibilityError
+        raise if @output_buffer_pos.zero?
+
+        compact_output_buffer
+        @output_buffer.index(sep, 0)
+      end
+
+      def consume_buffer(length)
+        if @output_buffer_pos.zero? &&
+           @output_buffer.encoding != Encoding::ASCII_8BIT && !@output_buffer.ascii_only?
+          return @output_buffer.slice!(0, length)
+        end
+
+        data = @output_buffer.byteslice(@output_buffer_pos, length)
+        @output_buffer_pos += data.bytesize if data
+        if @output_buffer_pos >= @output_buffer.bytesize
+          @output_buffer.clear
+          @output_buffer_pos = 0
+        end
+        data
+      end
+
+      def compact_output_buffer
+        return unless @output_buffer_pos > 0
+
+        @output_buffer.slice!(0, @output_buffer_pos)
+        @output_buffer_pos = 0
+      end
     end
   end
 end
