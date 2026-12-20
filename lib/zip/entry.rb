@@ -7,7 +7,7 @@ require_relative 'dirtyable'
 
 module Zip
   # Zip::Entry represents an entry in a Zip archive.
-  class Entry
+  class Entry # rubocop:disable Metrics/ClassLength
     include Dirtyable
 
     # Constant used to specify that the entry is stored (i.e., not compressed).
@@ -311,6 +311,11 @@ module Zip
     # which have no such earlier-entry to skip past, opt into this.
     def extract(entry_path = @name, destination_directory: '.',
                 create_parent_directories: false, &block)
+      if @name.include?("\0")
+        warn "WARNING: skipped extracting '#{@name}' with a NULL byte in its name as unsafe."
+        return self
+      end
+
       extract_path = safe_extract_path(destination_directory, entry_path)
 
       if extract_path.nil?
