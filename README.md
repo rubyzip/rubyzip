@@ -465,7 +465,7 @@ It is likely that the default behaviour for this check will be changed to raise 
 
 ### Entry Size Validation
 
-By default (in rubyzip >= 2.0), rubyzip's `extract` method checks that an entry's reported uncompressed size is not (significantly) smaller than its actual size. This is to help you protect your application against [zip bombs](https://en.wikipedia.org/wiki/Zip_bomb). Before `extract`ing an entry, you should check that its size is in the range you expect. For example, if your application supports processing up to 100 files at once, each up to 10MiB, your zip extraction code might look like:
+By default (in rubyzip >= 2.0), rubyzip checks that an entry's reported uncompressed size is not smaller than its actual size, and raises `Zip::EntrySizeError` if it is. This applies when `extract`ing an entry, and when reading one with `Zip::File#read`, `Zip::Entry#get_input_stream` or `Zip::InputStream`. This is to help you protect your application against [zip bombs](https://en.wikipedia.org/wiki/Zip_bomb). Before `extract`ing or reading an entry, you should check that its size is in the range you expect. For example, if your application supports processing up to 100 files at once, each up to 10MiB, your zip extraction code might look like:
 
 ```ruby
 MAX_FILE_SIZE = 10 * 1024**2 # 10MiB
@@ -486,7 +486,9 @@ If you need to extract zip files that report incorrect uncompressed sizes and yo
 Zip.validate_entry_sizes = false
 ```
 
-Note that if you use the lower level `Zip::InputStream` interface, `rubyzip` does *not* check the entry `size`s. In this case, the caller is responsible for making sure it does not read more data than expected from the input stream.
+Note that if you use the lower level `Zip::InputStream` interface directly, some entries might not declare a `size` at all, in which case it is reported as zero and `rubyzip` *cannot* check it. In this case, the caller is responsible for making sure it does not read more data than expected from the input stream, for example by passing a maximum length to `read`.
+
+Data is inflated in chunks, so slightly more than the reported size might be held in memory before the error is raised. With the default `Zip.inflater_chunk_size` of 4096 bytes this is at most about 4MiB; raising `Zip.inflater_chunk_size` raises this limit in proportion.
 
 ### Compression level
 

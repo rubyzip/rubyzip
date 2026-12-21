@@ -38,6 +38,10 @@ module Zip
   #     end
   #   end
   #
+  # Unless `Zip.validate_entry_sizes` is `false`, reading raises
+  # EntrySizeError if an entry holds more data than its declared size. This
+  # cannot be checked for entries that do not declare a size.
+  #
   # java.util.zip.ZipInputStream is the original inspiration for this
   # class.
   class InputStream
@@ -76,6 +80,9 @@ module Zip
         raise StreamingError, @current_entry if @current_entry.incomplete?
 
         @archive_io.seek(@current_entry.next_header_offset, IO::SEEK_SET)
+
+        # This only describes the entry that we are moving on from.
+        @complete_entry = nil
       end
 
       open_entry
@@ -163,6 +170,7 @@ module Zip
 
       @decompressor = assemble_io
       flush
+      @bytes_produced = 0
       @current_entry
     end
 
@@ -223,7 +231,8 @@ module Zip
     end
 
     def produce_input(maxlen = CHUNK_SIZE) # :nodoc:
-      output = @decompressor.read(maxlen)
+      output = @decompressor.read(limit_to_entry_size(maxlen))
+      check_entry_size(output)
       verify_entry_integrity
       output
     end
@@ -234,6 +243,41 @@ module Zip
     end
 
     private
+
+    # Never ask for more than one byte beyond the declared size of the entry.
+    # That is enough to detect an entry that is larger than it claims to be,
+    # without having to hold all of it in memory first.
+    def limit_to_entry_size(maxlen)
+      limit = entry_size_limit
+      return maxlen if limit.nil?
+
+      [maxlen, limit - @bytes_produced + 1].compact.min
+    end
+
+    # As in `Entry#extract`, make sure that we never return more data than the
+    # entry declares, so that callers can trust `Entry#size`.
+    def check_entry_size(output)
+      limit = entry_size_limit
+      return if output.nil? || limit.nil?
+
+      @bytes_produced += output.bytesize
+      return if @bytes_produced <= limit
+
+      error = EntrySizeError.new(@complete_entry || @current_entry)
+      raise error
+    end
+
+    # The size the caller can see: the central directory's, if we have it.
+    # Returns `nil` if there is nothing to check against, which includes
+    # streamed entries that do not declare a size in their local header.
+    def entry_size_limit
+      return unless Zip.validate_entry_sizes
+      return @complete_entry.size if @complete_entry
+      return if @current_entry.nil?
+      return if @current_entry.incomplete? && @current_entry.size.zero?
+
+      @current_entry.size
+    end
 
     # The sizes in the entry headers are not covered by the AES
     # authentication code, so make sure that they are consistent with each

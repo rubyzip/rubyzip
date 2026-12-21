@@ -18,7 +18,8 @@ module Zip
         @buffer << produce_input
       end
 
-      @buffer.slice!(0...(maxlen || @buffer.bytesize))
+      # Entries can declare sizes that are too large to be used as an index.
+      @buffer.slice!(0, [maxlen, @buffer.bytesize].compact.min)
     end
 
     def eof?

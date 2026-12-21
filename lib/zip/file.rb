@@ -211,6 +211,9 @@ module Zip
     # Zip.allow_duplicate_entry_names is on and more than one entry shares
     # that name, the first matching entry is used. Pass the specific
     # Zip::Entry (e.g. from #find_entry) to target a particular duplicate.
+    #
+    # Unless Zip.validate_entry_sizes is false, reading from the stream raises
+    # EntrySizeError if the entry holds more data than its declared size.
     def get_input_stream(entry, &a_proc)
       target = entry.kind_of?(Entry) ? entry : get_entry(entry)
       target = target.first if target.kind_of?(Array)
@@ -260,7 +263,10 @@ module Zip
       @name
     end
 
-    # Returns a string containing the contents of the specified entry
+    # Returns a string containing the contents of the specified entry.
+    #
+    # Unless Zip.validate_entry_sizes is false, raises EntrySizeError if the
+    # entry holds more data than its declared size.
     def read(entry)
       get_input_stream(entry, &:read)
     end

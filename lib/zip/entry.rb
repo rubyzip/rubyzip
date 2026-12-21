@@ -680,6 +680,10 @@ module Zip
 
     # Returns an IO like object for the given ZipEntry.
     # Optional decrypter can be provided for an encrypted entry
+    #
+    # Unless `Zip.validate_entry_sizes` is `false`, reading from the stream
+    # raises EntrySizeError if the entry holds more data than its #size.
+    #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)
       if ftype == :directory
