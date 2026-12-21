@@ -1,3 +1,8 @@
+# 3.9.0 (2026-12-21)
+
+- Skip extracting `Entry`s with a NULL byte in their name. [#703](https://github.com/rubyzip/rubyzip/issues/703)
+- Validate entry sizes whenever an `Entry` is read, not just extracted.
+
 # 3.8.0 (2026-12-20)
 
 - Update `OutputStream` to allow duplicate entry names.
