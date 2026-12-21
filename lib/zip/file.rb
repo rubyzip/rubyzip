@@ -413,9 +413,11 @@ module Zip
 
       on_success_replace do |tmp_file|
         ::Zip::OutputStream.open(tmp_file, suppress_extra_fields: @suppress_extra_fields) do |zos|
-          @cdir.each do |e|
-            e.write_to_zip_output_stream(zos)
-            e.clean_up
+          zos.with_raw_source(@name) do
+            @cdir.each do |e|
+              e.write_to_zip_output_stream(zos)
+              e.clean_up
+            end
           end
           zos.comment = comment
         end
@@ -429,7 +431,9 @@ module Zip
       return io unless commit_required?
 
       ::Zip::OutputStream.write_buffer(io, suppress_extra_fields: @suppress_extra_fields) do |zos|
-        @cdir.each { |e| e.write_to_zip_output_stream(zos) }
+        zos.with_raw_source(@name) do
+          @cdir.each { |e| e.write_to_zip_output_stream(zos) }
+        end
         zos.comment = comment
       end
     end

@@ -1114,7 +1114,72 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  def test_commit_reuses_source_file_handle
+    Dir.mktmpdir do |tmp|
+      counts = [2, 50].map do |entry_count|
+        path = ::File.join(tmp, "entries_#{entry_count}.zip")
+        Zip::File.open(path, create: true) do |zf|
+          entry_count.times { |i| zf.get_output_stream("f#{i}.txt") { |f| f.write("data #{i}") } }
+        end
+
+        opens = count_file_opens(path) do
+          Zip::File.open(path) do |zf|
+            zf.get_output_stream('added.txt') { |f| f.write('new') }
+          end
+        end
+
+        Zip::File.open(path) do |zf|
+          assert_equal(entry_count + 1, zf.entries.size)
+          assert_equal('data 0', zf.read('f0.txt'))
+          assert_equal('new', zf.read('added.txt'))
+        end
+
+        opens
+      end
+
+      assert_equal(counts[0], counts[1])
+      assert_equal(3, counts[1])
+    end
+  end
+
+  def test_write_buffer_reuses_source_file_handle_and_preserves_stringio
+    Dir.mktmpdir do |tmp|
+      path = ::File.join(tmp, 'buf_src.zip')
+      Zip::File.open(path, create: true) do |zf|
+        20.times { |i| zf.get_output_stream("f#{i}.txt") { |f| f.write("val #{i}") } }
+      end
+
+      zf = Zip::File.new(path)
+      zf.get_output_stream('extra.txt') { |f| f.write('extra') }
+      buffer = nil
+      opens = count_file_opens(path) { buffer = zf.write_buffer }
+      assert_equal(1, opens)
+
+      source_io = StringIO.new(buffer.string)
+      zf_buf = Zip::File.open_buffer(source_io)
+      zf_buf.get_output_stream('second.txt') { |f| f.write('second') }
+      result = zf_buf.write_buffer(::StringIO.new)
+      refute(source_io.closed?)
+
+      Zip::File.open_buffer(result) do |zf|
+        assert_equal('val 19', zf.read('f19.txt'))
+        assert_equal('extra', zf.read('extra.txt'))
+        assert_equal('second', zf.read('second.txt'))
+      end
+    end
+  end
+
   private
+
+  def count_file_opens(target_path, &block)
+    opens = 0
+    orig_open = ::File.method(:open)
+    ::File.stub(:open, lambda { |*args, **kwargs, &blk|
+      opens += 1 if args.first == target_path
+      orig_open.call(*args, **kwargs, &blk)
+    }, &block)
+    opens
+  end
 
   def assert_contains(zip_file, entry_name, filename = entry_name)
     refute_nil(
