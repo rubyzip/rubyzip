@@ -470,6 +470,55 @@ class ZipOutputStreamTest < Minitest::Test
     end
   end
 
+  def test_copy_raw_entry_reads_replaced_archive_at_same_path
+    Dir.mktmpdir do |tmp|
+      src = ::File.join(tmp, 'src.zip')
+      out = ::File.join(tmp, 'out.zip')
+
+      ::Zip::OutputStream.open(out) do |zos|
+        ::Zip::File.open(src, create: true) do |zf|
+          zf.get_output_stream('first.txt') { |f| f.write('first payload') }
+        end
+        ::Zip::File.open(src) { |zf| zos.copy_raw_entry(zf.find_entry('first.txt')) }
+
+        ::File.delete(src)
+        ::Zip::File.open(src, create: true) do |zf|
+          zf.get_output_stream('second.txt') { |f| f.write('second payload') }
+        end
+        ::Zip::File.open(src) { |zf| zos.copy_raw_entry(zf.find_entry('second.txt')) }
+      end
+
+      ::Zip::File.open(out) do |zf|
+        assert_equal('first payload', zf.read('first.txt'))
+        assert_equal('second payload', zf.read('second.txt'))
+      end
+    end
+  end
+
+  def test_with_raw_source_closes_handle_on_exception
+    Dir.mktmpdir do |tmp|
+      src = ::File.join(tmp, 'src.zip')
+      out = ::File.join(tmp, 'out.zip')
+      ::Zip::File.open(src, create: true) do |zf|
+        zf.get_output_stream('a.txt') { |f| f.write('hello') }
+      end
+
+      opened_io = nil
+      assert_raises(RuntimeError) do
+        ::Zip::OutputStream.open(out) do |zos|
+          zos.with_raw_source(src) do
+            ::Zip::File.open(src) { |zf| zos.copy_raw_entry(zf.find_entry('a.txt')) }
+            opened_io = zos.instance_variable_get(:@raw_source_io)
+            refute(opened_io.closed?)
+            raise 'boom'
+          end
+        end
+      end
+
+      assert(opened_io.closed?)
+    end
+  end
+
   def assert_i_o_error_in_closed_stream
     assert_raises(IOError) do
       zos = ::Zip::OutputStream.new('test/data/generated/test_putOnClosedStream.zip')

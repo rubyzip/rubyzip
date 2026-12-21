@@ -31,7 +31,7 @@ module Zip
     attr_accessor :crc, :external_file_attributes, :fstype, :gp_flags,
                   :internal_file_attributes, :local_header_offset # :nodoc:
 
-    attr_reader :extra, :compression_level, :filepath # :nodoc:
+    attr_reader :extra, :compression_level, :filepath, :zipfile # :nodoc:
 
     attr_writer :size # :nodoc:
 
