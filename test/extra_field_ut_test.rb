@@ -23,6 +23,20 @@ class ZipExtraFieldUTTest < Minitest::Test
     end
   end
 
+  def test_merge_local_times_after_central_directory
+    field = ::Zip::ExtraField::UniversalTime.new
+    field.mtime = Time.utc(2021, 4, 8)
+    field.atime = Time.utc(2020, 8, 7)
+    field.ctime = Time.utc(2018, 1, 2)
+
+    merged = ::Zip::ExtraField::UniversalTime.new(field.to_c_dir_bin)
+    merged.merge(field.to_local_bin)
+
+    assert_equal(field.mtime, merged.mtime)
+    assert_equal(field.atime, merged.atime)
+    assert_equal(field.ctime, merged.ctime)
+  end
+
   def test_parse_size_zero
     ut = ::Zip::ExtraField::UniversalTime.new("UT\x00")
     assert_equal(0b000, ut.flag)
