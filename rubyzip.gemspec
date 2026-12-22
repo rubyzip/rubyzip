@@ -28,7 +28,7 @@ Gem::Specification.new do |s|
 
   s.required_ruby_version = '>= 3.0'
 
-  s.add_development_dependency 'minitest', '~> 5.25'
+  s.add_development_dependency 'minitest', '>= 5.25', '< 6.2'
   s.add_development_dependency 'minitest-mock', '~> 5.27.0'
   s.add_development_dependency 'rake', '~> 13.2'
   s.add_development_dependency 'rdoc', '~> 6.11'
