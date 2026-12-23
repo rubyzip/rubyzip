@@ -242,6 +242,102 @@ class ZipFileTest < Minitest::Test
     assert_equal(data, string_io.string)
   end
 
+  # Read every entry of a zip archive, both by streaming through its local
+  # headers and via its central directory, so that damage to either is caught.
+  def assert_zip_contents(expected, zip_data)
+    streamed = {}
+    ::Zip::InputStream.open(::StringIO.new(zip_data)) do |zis|
+      while (entry = zis.get_next_entry)
+        streamed[entry.name] = zis.read
+      end
+    end
+    assert_equal(expected, streamed)
+
+    from_cdir = {}
+    ::Zip::File.open_buffer(zip_data) do |zf|
+      zf.each { |entry| from_cdir[entry.name] = entry.get_input_stream(&:read) }
+    end
+    assert_equal(expected, from_cdir)
+  end
+
+  def zip64_sample_contents
+    contents = {}
+    ::Zip::File.open('test/data/zip64-sample.zip') do |zf|
+      zf.each { |entry| contents[entry.name] = entry.get_input_stream(&:read) }
+    end
+    contents
+  end
+
+  def test_open_buffer_with_string_add_entry
+    expected = zip64_sample_contents.merge('new.txt' => 'hi')
+    string = ::File.binread('test/data/zip64-sample.zip')
+
+    buffer = ::Zip::File.open_buffer(string) do |zf|
+      zf.get_output_stream('new.txt') { |os| os << 'hi' }
+    end
+
+    assert_zip_contents(expected, buffer.string)
+    assert_equal(buffer.string, string) # The string is updated in place.
+  end
+
+  def test_open_buffer_with_stringio_add_entry
+    expected = zip64_sample_contents.merge('new.txt' => 'hi')
+    string_io = ::StringIO.new(::File.binread('test/data/zip64-sample.zip'))
+
+    ::Zip::File.open_buffer(string_io) do |zf|
+      zf.get_output_stream('new.txt') { |os| os << 'hi' }
+    end
+
+    assert_zip_contents(expected, string_io.string)
+  end
+
+  def test_open_buffer_with_stringio_remove_entry
+    expected = zip64_sample_contents.except('word_file_test.rb')
+    data = ::File.binread('test/data/zip64-sample.zip')
+    string_io = ::StringIO.new(data.dup)
+
+    ::Zip::File.open_buffer(string_io) do |zf|
+      zf.remove('word_file_test.rb')
+    end
+
+    assert_zip_contents(expected, string_io.string)
+    assert_operator(string_io.string.bytesize, :<, data.bytesize)
+  end
+
+  def test_open_buffer_with_file_remove_entry
+    expected = zip64_sample_contents.except('word_file_test.rb')
+
+    Dir.mktmpdir do |tmp|
+      test_zip = ::File.join(tmp, 'test.zip')
+      FileUtils.cp 'test/data/zip64-sample.zip', test_zip
+
+      ::File.open(test_zip, 'r+b') do |file|
+        ::Zip::File.open_buffer(file) do |zf|
+          zf.remove('word_file_test.rb')
+        end
+      end
+
+      assert_zip_contents(expected, ::File.binread(test_zip))
+    end
+  end
+
+  def test_write_buffer_to_source_stringio
+    expected = zip64_sample_contents.merge('new.txt' => 'hi')
+    string_io = ::StringIO.new(::File.binread('test/data/zip64-sample.zip'))
+
+    zf = ::Zip::File.open_buffer(string_io)
+    zf.get_output_stream('new.txt') { |os| os << 'hi' }
+
+    assert_same(string_io, zf.write_buffer(string_io))
+    assert_zip_contents(expected, string_io.string)
+
+    # The Zip::File must still be usable after writing over its own source.
+    refute(zf.commit_required?)
+    expected.each do |name, content|
+      assert_equal(content, zf.read(name))
+    end
+  end
+
   def test_open_file_with_max_length_comment
     # Should not raise any errors.
     Zip::File.open('test/data/max_length_file_comment.zip') do |zf|

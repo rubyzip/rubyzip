@@ -433,15 +433,16 @@ module Zip
     end
 
     # Write buffer write changes to buffer and return
+    #
+    # +io+ may be the IO-like object (such as a StringIO) that this archive
+    # was read from, as it is when ::open_buffer is used with a block. In that
+    # case its contents are replaced with the new archive, and this Zip::File
+    # is re-read from it.
     def write_buffer(io = ::StringIO.new)
       return io unless commit_required?
+      return overwrite_source(io) if source?(io)
 
-      ::Zip::OutputStream.write_buffer(io, suppress_extra_fields: @suppress_extra_fields) do |zos|
-        zos.with_raw_source(@name) do
-          @cdir.each { |e| e.write_to_zip_output_stream(zos) }
-        end
-        zos.comment = comment
-      end
+      write_to_buffer(io)
     end
 
     # Closes the zip file committing any changes that has been made.
@@ -583,6 +584,42 @@ module Zip
         # everything is wrong.
         raise Error, "File #{@name} not found"
       end
+    end
+
+    # Is +io+ the String or IO-like object that this archive is read from? If
+    # so, writing to it directly would overwrite entry data before it is read.
+    def source?(io)
+      return true if io.equal?(@name)
+      return io.string.equal?(@name.string) if io.respond_to?(:string) && @name.respond_to?(:string)
+      return false if @name.respond_to?(:read) || !io.respond_to?(:path)
+
+      path = io.path
+      !path.nil? && ::File.identical?(path, @name)
+    end
+
+    def write_to_buffer(io)
+      ::Zip::OutputStream.write_buffer(io, suppress_extra_fields: @suppress_extra_fields) do |zos|
+        zos.with_raw_source(@name) do
+          @cdir.each { |e| e.write_to_zip_output_stream(zos) }
+        end
+        zos.comment = comment
+      end
+    end
+
+    # Build the new archive separately from its source, then copy it over
+    # the source, removing any of the old archive left beyond its end.
+    def overwrite_source(io)
+      buffer = write_to_buffer(::StringIO.new)
+
+      io.binmode if io.respond_to?(:binmode)
+      io.rewind
+      io.write(buffer.string)
+      io.truncate(io.pos) if io.respond_to?(:truncate)
+      io.flush if io.respond_to?(:flush)
+
+      # The entries now point at the old layout, so re-read them, as #commit does.
+      initialize_cdir(io, buffer: true)
+      io
     end
 
     def check_entry_exists(entry_name, continue_on_exists_proc, proc_name)
