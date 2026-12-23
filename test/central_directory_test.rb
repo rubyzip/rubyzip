@@ -290,6 +290,30 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert(cdir3 != 'hello')
   end
 
+  # A central Zip64 extra field that doesn't hold the relative header offset
+  # (because the offset fits in 32 bits) must not stop the local extra field
+  # from being read.
+  def test_read_local_extra_field_with_zip64_field_without_offset
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      [['a.txt', 1_000, 1_001], ['b.txt', 2_000, 2_001]].each do |name, uid, gid|
+        extra = ['Ux', 4, uid, gid].pack('a2vvv')
+        zos.put_next_entry(::Zip::Entry.new('test.zip', name, extra: extra))
+        zos << 'hello'
+      end
+    end
+
+    ::Zip::File.open_buffer(buffer) do |zip_file|
+      [['a.txt', 1_000, 1_001], ['b.txt', 2_000, 2_001]].each do |name, uid, gid|
+        entry = zip_file.get_entry(name)
+
+        assert_predicate(entry, :zip64?)
+        assert_nil(entry.extra[:zip64].relative_header_offset)
+        assert_equal(uid, entry.extra[:iunix].uid)
+        assert_equal(gid, entry.extra[:iunix].gid)
+      end
+    end
+  end
+
   def test_read_entries_sharing_a_large_local_header_raises
     data = archive_with_shared_local_header(64, unknown_extra_field(65_531))
 

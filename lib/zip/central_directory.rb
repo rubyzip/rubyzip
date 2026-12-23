@@ -207,18 +207,15 @@ module Zip
         entry = Entry.read_c_dir_entry(io)
         break unless entry
 
-        offset = if entry.zip64?
-                   entry.extra[:zip64].relative_header_offset
-                 else
-                   entry.local_header_offset
-                 end
+        # The Zip64 extra field only holds the offset if it doesn't fit in
+        # the 32 bits available in the central directory header.
+        offset = entry.extra[:zip64].relative_header_offset if entry.zip64?
+        offset ||= entry.local_header_offset
 
-        unless offset.nil?
-          io_save = io.tell
-          io.seek(offset, IO::SEEK_SET)
-          entry.read_extra_field(read_local_extra_field(io), local: true)
-          io.seek(io_save, IO::SEEK_SET)
-        end
+        io_save = io.tell
+        io.seek(offset, IO::SEEK_SET)
+        entry.read_extra_field(read_local_extra_field(io), local: true)
+        io.seek(io_save, IO::SEEK_SET)
 
         @entry_set << entry
       end
