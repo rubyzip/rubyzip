@@ -61,6 +61,44 @@ class FileMutatingTest < Minitest::Test
     end
   end
 
+  def test_chmod_before_commit
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.file.chmod(0o765, 'file1')
+      zf.file.chmod(0o700, 'dir1')
+
+      assert_equal(0o100765, zf.file.stat('file1').mode)
+      assert_equal(0o40700, zf.file.stat('dir1').mode)
+      assert(zf.file.executable?('file1'))
+    end
+  end
+
+  def test_permissions_of_new_entries_before_commit
+    skip('New entries are not Unix entries on Windows') if Zip::RUNNING_ON_WINDOWS
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.file.open('new_file', 'w') { |f| f.write 'new' }
+      zf.file.open('new_exe', 'w', 0o750) { |f| f.write 'new' }
+      zf.dir.mkdir('new_dir')
+
+      assert_equal(0o100644, zf.file.stat('new_file').mode)
+      assert_equal(0o100750, zf.file.stat('new_exe').mode)
+      assert_equal(0o40755, zf.file.stat('new_dir').mode)
+
+      assert(zf.file.readable?('new_file'))
+      assert(zf.file.writable?('new_file'))
+      refute(zf.file.executable?('new_file'))
+      assert(zf.file.executable?('new_exe'))
+      assert(zf.file.executable?('new_dir'))
+    end
+
+    # The same modes are written to the archive.
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(0o100644, zf.file.stat('new_file').mode)
+      assert_equal(0o100750, zf.file.stat('new_exe').mode)
+      assert_equal(0o40755, zf.file.stat('new_dir').mode)
+    end
+  end
+
   def do_test_delete_or_unlink(symbol)
     ::Zip::File.open(TEST_ZIP) do |zf|
       assert(zf.file.exists?('dir2/dir21/dir221/file2221'))

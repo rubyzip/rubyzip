@@ -95,7 +95,7 @@ module Zip
         def mode
           e = find_entry
           if e.fstype == FSTYPE_UNIX
-            e.external_file_attributes >> 16
+            e.unix_mode
           else
             0o100_666 # Equivalent to -rw-rw-rw-.
           end

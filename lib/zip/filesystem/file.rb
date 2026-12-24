@@ -27,7 +27,7 @@ module Zip
 
       def unix_mode_cmp(filename, mode)
         e = find_entry(filename)
-        e.fstype == FSTYPE_UNIX && (e.external_file_attributes >> 16).anybits?(mode)
+        e.fstype == FSTYPE_UNIX && e.unix_mode.anybits?(mode)
       rescue Errno::ENOENT
         false
       end
