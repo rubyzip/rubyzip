@@ -635,26 +635,23 @@ module Zip
       ].pack('VCCvvvvvVVVvvvvvVV')
     end
 
+    # The Unix file type and permission bits of this entry, as they are, or
+    # will be, written to the central directory. Unlike
+    # `external_file_attributes`, this is up to date for entries that have
+    # been added or changed since the archive was opened.
+    def unix_mode # :nodoc:
+      ft = unix_file_type
+      return @external_file_attributes >> 16 if ft.nil?
+
+      (ft << 12) | ((@unix_perms || default_unix_perms) & 0o7777)
+    end
+
     def write_c_dir_entry(io, suppress_extra_fields: false) # :nodoc:
       prep_cdir_zip64_extra
 
-      case @fstype
-      when ::Zip::FSTYPE_UNIX
-        ft = case ftype
-             when :file
-               @unix_perms ||= 0o644
-               ::Zip::FILE_TYPE_FILE
-             when :directory
-               @unix_perms ||= 0o755
-               ::Zip::FILE_TYPE_DIR
-             when :symlink
-               @unix_perms ||= 0o755
-               ::Zip::FILE_TYPE_SYMLINK
-             end
-
-        unless ft.nil?
-          @external_file_attributes = ((ft << 12) | (@unix_perms & 0o7777)) << 16
-        end
+      if @fstype == ::Zip::FSTYPE_UNIX && !unix_file_type.nil?
+        @unix_perms ||= default_unix_perms
+        @external_file_attributes = unix_mode << 16
       end
 
       @extra.suppress_fields!(suppress_extra_fields) if suppress_extra_fields
@@ -913,6 +910,18 @@ module Zip
         zip64.original_size = @size || 0
         zip64.compressed_size = @compressed_size
       end
+    end
+
+    def unix_file_type
+      case ftype
+      when :file then ::Zip::FILE_TYPE_FILE
+      when :directory then ::Zip::FILE_TYPE_DIR
+      when :symlink then ::Zip::FILE_TYPE_SYMLINK
+      end
+    end
+
+    def default_unix_perms
+      ftype == :file ? 0o644 : 0o755
     end
 
     def prep_cdir_zip64_extra
