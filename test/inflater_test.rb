@@ -52,6 +52,20 @@ class InflaterTest < Minitest::Test
     assert_operator(peak, :>=, data.bytesize)
   end
 
+  def test_eof_when_end_of_data_is_in_next_chunk
+    deflater = Zlib::Deflate.new(Zlib::DEFAULT_COMPRESSION, -Zlib::MAX_WBITS)
+    compressed = deflater.deflate('abc', Zlib::FINISH)
+    deflater.close
+
+    # The last byte only holds the end-of-block marker.
+    Zip.inflater_chunk_size = compressed.bytesize - 1
+    inflater = Zip::Inflater.new(StringIO.new(compressed))
+
+    refute(inflater.eof?)
+    assert_equal('abc', inflater.read(3))
+    assert(inflater.eof?)
+  end
+
   private
 
   def highly_compressible_data

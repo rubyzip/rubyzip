@@ -258,6 +258,20 @@ class ZipInputStreamTest < Minitest::Test
     end
   end
 
+  def test_eof_empty_deflated_entry
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry('empty.txt')
+    end
+
+    ::Zip::InputStream.open(buffer) do |zis|
+      entry = zis.get_next_entry
+      assert_equal(::Zip::COMPRESSION_METHOD_DEFLATE, entry.compression_method)
+      assert(zis.eof?)
+      assert_raises(EOFError) { zis.readline }
+      assert_nil(zis.gets(nil))
+    end
+  end
+
   # Remove the default value for InputStream#sysread(maxlen) for version 4
   # and remove this test.
   def test_sysread_with_no_maxlen_deflated
