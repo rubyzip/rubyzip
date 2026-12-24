@@ -1090,6 +1090,14 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  def test_empty_buffer
+    ['', ::StringIO.new].each do |buffer|
+      assert_raises(::Zip::Error) do
+        ::Zip::File.open_buffer(buffer)
+      end
+    end
+  end
+
   def test_truncated_zip
     zip_name = 'test/data/generated/truncated.zip'
     ::File.binwrite(zip_name, ::File.binread('test/data/rubycode.zip')[0...-4])
