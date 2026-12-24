@@ -19,6 +19,9 @@ module Zip
     # Language encoding flag (EFS) bit
     EFS = 0b100000000000 # :nodoc:
 
+    # Data descriptor flag bit: the CRC and sizes follow the entry's data.
+    DATA_DESCRIPTOR_GPFLAG = 0b1000 # :nodoc:
+
     # Compression level flags (used as part of the gp flags).
     COMPRESSION_LEVEL_SUPERFAST_GPFLAG = 0b110 # :nodoc:
     COMPRESSION_LEVEL_FAST_GPFLAG = 0b100      # :nodoc:

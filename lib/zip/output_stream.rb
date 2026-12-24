@@ -139,6 +139,9 @@ module Zip
       check_duplicate_name(entry, 'copy_raw_entry')
       @cdir << entry
       src_pos = entry.local_header_offset
+      # We don't copy data descriptors, so don't claim to have one. Encrypted entries
+      # keep the flag because it determines how their password is checked.
+      entry.gp_flags &= ~Entry::DATA_DESCRIPTOR_GPFLAG unless entry.encrypted?
       entry.write_local_entry(@output_stream)
       @compressor = NullCompressor.instance
       if @raw_source_path && entry.zipfile == @raw_source_path
@@ -199,6 +202,8 @@ module Zip
       finalize_current_entry
       check_duplicate_name(entry, 'put_next_entry')
       @encrypter.prepare_entry(entry)
+      # The encrypter sets this again if it writes a data descriptor.
+      entry.gp_flags &= ~Entry::DATA_DESCRIPTOR_GPFLAG
       @cdir << entry
       entry.write_local_entry(@output_stream, suppress_extra_fields: @suppress_extra_fields)
       @encrypter.reset!

@@ -880,6 +880,50 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  # `gpbit3stored.zip` has data descriptors after its entries, and we don't write them.
+  def test_commit_clears_data_descriptor_flag
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      FileUtils.cp('test/data/gpbit3stored.zip', test_zip)
+
+      contents = ::Zip::File.open(test_zip) do |zf|
+        zf.get_output_stream('new.txt') { |f| f.write('new') }
+        zf.entries.reject { |e| e.name == 'new.txt' }.to_h { |e| [e.name, zf.read(e)] }
+      end
+
+      ::Zip::File.open(test_zip) do |zf|
+        assert_equal(contents.size + 1, zf.size)
+        zf.each { |entry| assert_equal(0, entry.gp_flags & 0b1000, entry.name) }
+      end
+
+      ::Zip::InputStream.open(test_zip) do |zis|
+        while (entry = zis.get_next_entry)
+          assert_equal(0, entry.gp_flags & 0b1000, entry.name)
+          assert_equal(contents.fetch(entry.name, 'new'), zis.read)
+        end
+      end
+    end
+  end
+
+  def test_commit_keeps_data_descriptor_flag_of_encrypted_entries
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      encrypter = ::Zip::TraditionalEncrypter.new('password')
+      ::Zip::OutputStream.open(test_zip, encrypter: encrypter) do |zos|
+        zos.put_next_entry('secret.txt')
+        zos.write('secret')
+      end
+
+      ::Zip::File.open(test_zip) do |zf|
+        zf.get_output_stream('new.txt') { |f| f.write('new') }
+      end
+
+      ::Zip::File.open(test_zip) do |zf|
+        assert_equal(0b1001, zf.get_entry('secret.txt').gp_flags & 0b1001)
+      end
+    end
+  end
+
   def test_double_commit(filename = 'test/data/generated/double_commit_test.zip')
     ::FileUtils.touch('test/data/generated/test_double_commit1.txt')
     ::FileUtils.touch('test/data/generated/test_double_commit2.txt')

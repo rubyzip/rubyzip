@@ -470,6 +470,21 @@ class ZipOutputStreamTest < Minitest::Test
     end
   end
 
+  def test_put_next_entry_clears_data_descriptor_flag
+    entry = ::Zip::File.open('test/data/gpbit3stored.zip') { |zf| zf.get_entry('file1.txt') }
+    refute_equal(0, entry.gp_flags & 0b1000)
+
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry(entry)
+      zos.write('new content')
+    end
+
+    ::Zip::File.open_buffer(buffer) do |zf|
+      assert_equal(0, zf.get_entry('file1.txt').gp_flags & 0b1000)
+      assert_equal('new content', zf.read('file1.txt'))
+    end
+  end
+
   def test_copy_raw_entry_reads_replaced_archive_at_same_path
     Dir.mktmpdir do |tmp|
       src = ::File.join(tmp, 'src.zip')
