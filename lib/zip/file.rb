@@ -575,6 +575,8 @@ module Zip
         # This zip is probably a non-empty StringIO.
         @create = false
         @cdir.read_from_stream(path_or_io)
+      elsif buffer && !@create
+        raise Error, 'Zip buffer has zero size. Did you mean to pass the create flag?'
       elsif !@create && ::File.empty?(@name)
         # A file exists, but it is empty, and we've said we're
         # NOT creating a new zip.
