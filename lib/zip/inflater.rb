@@ -23,7 +23,11 @@ module Zip
     end
 
     def eof?
-      @buffer.empty? && input_finished?
+      # The inflater only finds out that it has finished when it reads the end
+      # of the compressed data, so read on until there is data or it is done.
+      @buffer << produce_input while @buffer.empty? && !input_finished?
+
+      @buffer.empty?
     end
 
     # Alias for compatibility. Remove for version 4.
