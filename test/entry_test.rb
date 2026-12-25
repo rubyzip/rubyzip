@@ -358,6 +358,19 @@ class ZipEntryTest < Minitest::Test
     end
   end
 
+  def test_time_is_not_absolute_without_times_in_the_universal_time_field
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      entry = ::Zip::Entry.new('', 'test.txt')
+      entry.mtime = ::Zip::DOSTime.local(2040, 6, 15, 12, 0, 0)
+      zos.put_next_entry(entry)
+    end
+
+    buffer.rewind
+    entry = ::Zip::InputStream.new(buffer).get_next_entry
+    refute(entry.mtime.absolute_time?)
+    refute(entry.absolute_time?)
+  end
+
   def test_ensure_entry_time_set_to_file_mtime
     entry = ::Zip::Entry.new
     entry.gather_fileinfo_from_srcpath('test/data/mimetype')
