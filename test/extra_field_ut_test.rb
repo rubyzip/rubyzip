@@ -109,4 +109,23 @@ class ZipExtraFieldUTTest < Minitest::Test
     assert_equal("\x07PS>APS>APS>A", ut.pack_for_local)
     assert_equal("\x07PS>A", ut.pack_for_c_dir)
   end
+
+  def test_pack_leaves_out_times_that_do_not_fit
+    max = ::Zip::DOSTime.at((2**31) - 1)
+    min = ::Zip::DOSTime.at(-(2**31))
+    ut = ::Zip::ExtraField::UniversalTime.new
+
+    ut.mtime = max
+    ut.atime = min
+    assert_equal([0b011, max.to_i, min.to_i].pack('Cl<l<'), ut.pack_for_local)
+    assert_equal([0b011, max.to_i].pack('Cl<'), ut.pack_for_c_dir)
+
+    ut.mtime = max + 1
+    assert_equal([0b010, min.to_i].pack('Cl<'), ut.pack_for_local)
+    assert_equal([0b010].pack('C'), ut.pack_for_c_dir)
+
+    ut.atime = min - 1
+    assert_equal("\x00", ut.pack_for_local)
+    assert_equal("\x00", ut.pack_for_c_dir)
+  end
 end

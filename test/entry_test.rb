@@ -336,6 +336,28 @@ class ZipEntryTest < Minitest::Test
     assert_nil(entry.ctime)
   end
 
+  def test_time_too_late_for_universal_time_field_is_read_from_dos_time
+    time = ::Zip::DOSTime.local(2040, 6, 15, 12, 0, 0)
+    atime = ::Zip::DOSTime.local(2022, 1, 1, 12, 0, 0)
+
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      entry = ::Zip::Entry.new('', 'test.txt')
+      entry.mtime = time
+      entry.atime = atime
+      zos.put_next_entry(entry)
+      zos.write('test')
+    end
+
+    buffer.rewind
+    entry = ::Zip::InputStream.new(buffer).get_next_entry
+    assert_equal(time, entry.mtime)
+    assert_equal(atime, entry.atime)
+
+    ::Zip::File.open_buffer(buffer) do |zf|
+      assert_equal(time, zf.find_entry('test.txt').mtime)
+    end
+  end
+
   def test_ensure_entry_time_set_to_file_mtime
     entry = ::Zip::Entry.new
     entry.gather_fileinfo_from_srcpath('test/data/mimetype')
