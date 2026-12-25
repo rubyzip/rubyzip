@@ -73,6 +73,31 @@ jobs:
         FULL_ZIP64_TEST: 1
       run: bundle exec rake
 
+  test-zjit:
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['4.0', head]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      BUNDLE_WITHOUT: benchmark
+    steps:
+    - name: Checkout rubyzip code
+      uses: actions/checkout@v6
+
+    - name: Install and set up ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ matrix.ruby }}
+        bundler-cache: true
+
+    - name: Run the tests
+      env:
+        RUBYOPT: --zjit -v
+        FULL_ZIP64_TEST: 1
+      run: bundle exec rake
+
   finish:
     needs: test
     runs-on: ubuntu-latest
