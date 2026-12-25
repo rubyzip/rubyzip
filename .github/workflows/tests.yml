@@ -44,10 +44,10 @@ jobs:
       run: bundle exec rake
 
     - name: Coveralls
-      if: matrix.os == 'ubuntu' && !endsWith(matrix.ruby, 'head')
+      if: matrix.os == 'ubuntu-latest' && !endsWith(matrix.ruby, 'head')
       uses: coverallsapp/github-action@v2
       with:
-        github-token: ${{ secrets.github_token }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
         flag-name: ${{ matrix.ruby }}
         parallel: true
 
@@ -108,5 +108,5 @@ jobs:
     - name: Coveralls Finished
       uses: coverallsapp/github-action@v2
       with:
-        github-token: ${{ secrets.github_token }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
         parallel-finished: true
