@@ -179,7 +179,10 @@ module Zip
 
     # Does this entry return time fields with accurate timezone information?
     def absolute_time?
-      @extra.member?(:universaltime) || @extra.member?(:ntfs)
+      return true if @extra.member?(:ntfs)
+
+      # The universal time field is empty if none of the times fit in it.
+      @extra.member?(:universaltime) && @extra[:universaltime].flag != 0
     end
 
     # Return the compression method for this entry.
