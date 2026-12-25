@@ -12,6 +12,9 @@ module Zip
 
     TIME_MASK = MTIME_MASK | ATIME_MASK | CTIME_MASK
 
+    # Times are stored as signed 32-bit integers.
+    TIME_RANGE = (-(2**31)..((2**31) - 1))
+
     def initialize(binstr = nil)
       @ctime = nil
       @mtime = nil
@@ -127,11 +130,17 @@ module Zip
       current
     end
 
-    # The flags that describe the timestamps that are actually present.
+    # The flags that describe the timestamps that are actually present. Leave
+    # out times that do not fit, rather than letting them wrap, so that the
+    # modification time is read from the DOS fields instead.
     def present_flag
-      (@mtime.nil? ? 0 : MTIME_MASK) |
-        (@atime.nil? ? 0 : ATIME_MASK) |
-        (@ctime.nil? ? 0 : CTIME_MASK)
+      (writable?(@mtime) ? MTIME_MASK : 0) |
+        (writable?(@atime) ? ATIME_MASK : 0) |
+        (writable?(@ctime) ? CTIME_MASK : 0)
+    end
+
+    def writable?(time)
+      !time.nil? && TIME_RANGE.cover?(time.to_i)
     end
   end
 end
