@@ -10,6 +10,9 @@ module Zip
     CTIME_MASK = 0b100
     MTIME_MASK = 0b001
 
+    # Times are stored as signed 32-bit integers.
+    TIME_RANGE = (-(2**31)..((2**31) - 1))
+
     def initialize(binstr = nil)
       @ctime = nil
       @mtime = nil
@@ -62,17 +65,31 @@ module Zip
     end
 
     def pack_for_local
-      s = [@flag].pack('C')
-      s << [@mtime.to_i].pack('l<') unless @flag & MTIME_MASK == 0
-      s << [@atime.to_i].pack('l<') unless @flag & ATIME_MASK == 0
-      s << [@ctime.to_i].pack('l<') unless @flag & CTIME_MASK == 0
+      flag = packed_flag
+      s = [flag].pack('C')
+      s << [@mtime.to_i].pack('l<') unless flag & MTIME_MASK == 0
+      s << [@atime.to_i].pack('l<') unless flag & ATIME_MASK == 0
+      s << [@ctime.to_i].pack('l<') unless flag & CTIME_MASK == 0
       s
     end
 
     def pack_for_c_dir
-      s = [@flag].pack('C')
-      s << [@mtime.to_i].pack('l<') unless @flag & MTIME_MASK == 0
+      flag = packed_flag
+      s = [flag].pack('C')
+      s << [@mtime.to_i].pack('l<') unless flag & MTIME_MASK == 0
       s
+    end
+
+    private
+
+    # Leave out times that do not fit, rather than letting them wrap, so that
+    # the modification time is read from the DOS fields instead.
+    def packed_flag
+      flag = @flag
+      flag &= ~MTIME_MASK unless TIME_RANGE.cover?(@mtime.to_i)
+      flag &= ~ATIME_MASK unless TIME_RANGE.cover?(@atime.to_i)
+      flag &= ~CTIME_MASK unless TIME_RANGE.cover?(@ctime.to_i)
+      flag
     end
   end
 end
