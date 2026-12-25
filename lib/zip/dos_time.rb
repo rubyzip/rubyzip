@@ -69,7 +69,9 @@ module Zip
 
     # Create a DOSTime instance from a vanilla Time instance.
     def self.from_time(time)
-      local(time.year, time.month, time.day, time.hour, time.min, time.sec)
+      # Keep the UTC offset, so that this is still the same instant when the time is not local.
+      offset = time.utc_offset if time.respond_to?(:utc_offset)
+      new(time.year, time.month, time.day, time.hour, time.min, time.sec, offset)
     end
 
     def self.parse_binary_dos_format(bin_dos_date, bin_dos_time)
