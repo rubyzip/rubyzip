@@ -47,6 +47,17 @@ class DOSTimeTest < Minitest::Test
     assert(dos_time.absolute_time?)
   end
 
+  def test_from_time_keeps_the_utc_offset
+    [Time.utc(2022, 1, 1, 12, 0, 0), Time.new(2022, 1, 1, 12, 0, 0, '+09:30')].each do |time|
+      dos_time = Zip::DOSTime.from_time(time)
+
+      assert_equal(time.to_i, dos_time.to_i)
+      assert_equal(time.utc_offset, dos_time.utc_offset)
+      assert_equal(@dos_time.to_binary_dos_date, dos_time.to_binary_dos_date)
+      assert_equal(@dos_time.to_binary_dos_time, dos_time.to_binary_dos_time)
+    end
+  end
+
   def test_parse_binary_dos_format
     bin_dos_date = 0b101010000100001
     bin_dos_time = 0b110000000000000
