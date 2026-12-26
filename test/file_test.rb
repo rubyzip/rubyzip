@@ -905,7 +905,8 @@ class ZipFileTest < Minitest::Test
     end
   end
 
-  def test_commit_keeps_data_descriptor_flag_of_encrypted_entries
+  # The password check depends on the flag here, so it has to stay.
+  def test_commit_keeps_data_descriptor_flag_with_traditional_encryption
     Dir.mktmpdir do |tmp|
       test_zip = File.join(tmp, 'test.zip')
       encrypter = ::Zip::TraditionalEncrypter.new('password')
@@ -919,7 +920,34 @@ class ZipFileTest < Minitest::Test
       end
 
       ::Zip::File.open(test_zip) do |zf|
-        assert_equal(0b1001, zf.get_entry('secret.txt').gp_flags & 0b1001)
+        entry = zf.get_entry('secret.txt')
+        assert_equal(0b1001, entry.gp_flags & 0b1001)
+
+        decrypter = ::Zip::TraditionalDecrypter.new('password')
+        assert_equal('secret', entry.get_input_stream(decrypter: decrypter, &:read))
+      end
+    end
+  end
+
+  # `zip-aes-256-gpbit3.zip` was made with bsdtar and has data descriptors after its entries.
+  def test_commit_clears_data_descriptor_flag_with_aes_encryption
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      FileUtils.cp('test/data/zip-aes-256-gpbit3.zip', test_zip)
+
+      ::Zip::File.open(test_zip) do |zf|
+        zf.get_output_stream('new.txt') { |f| f.write('new') }
+      end
+
+      decrypter = ::Zip::AESDecrypter.new('password', ::Zip::AESEncryption::STRENGTH_256_BIT)
+      ::Zip::File.open(test_zip) do |zf|
+        ['zip-aes-128.txt', 'zip-aes-256.txt'].each do |name|
+          entry = zf.get_entry(name)
+          assert_equal(0b0001, entry.gp_flags & 0b1001)
+
+          content = ::File.binread("test/data/#{name}")
+          assert_equal(content, entry.get_input_stream(decrypter: decrypter, &:read))
+        end
       end
     end
   end
