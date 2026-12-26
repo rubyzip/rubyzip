@@ -115,6 +115,20 @@ class AbstractInputStreamTest < Minitest::Test
     assert_equal(Encoding::ASCII_8BIT, result.encoding)
   end
 
+  def test_read_with_outstring_at_eof
+    io = TestAbstractInputStream.new(TEST_STRING)
+    io.read
+
+    out_string = +'stale'
+    assert_nil(io.read(5, out_string))
+    assert_equal('', out_string)
+
+    out_string = +'stale'
+    result = io.read(nil, out_string)
+    assert_equal('', out_string)
+    assert_same(out_string, result)
+  end
+
   def test_read_with_utf8_encoding
     io = TestAbstractInputStream.new(TEST_STRING, internal_encoding: Encoding::UTF_8)
     assert_equal(Encoding::UTF_8, io.read&.encoding)
