@@ -338,6 +338,15 @@ class AbstractInputStreamTest < Minitest::Test
     assert_equal(expected_chunks.length, io.lineno)
   end
 
+  def test_readlines_and_each_with_zero_limit
+    io = TestAbstractInputStream.new(TEST_STRING)
+
+    assert_raises(ArgumentError) { io.readlines(0) }
+    assert_raises(ArgumentError) { io.readlines($INPUT_RECORD_SEPARATOR, 0) }
+    assert_raises(ArgumentError) { io.each_line(0) { nil } }
+    assert_equal(0, io.pos)
+  end
+
   def test_readline
     io = line_tests(method_name: :readline)
 
