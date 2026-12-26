@@ -647,6 +647,15 @@ module Zip
     end
 
     def write_c_dir_entry(io, suppress_extra_fields: false) # :nodoc:
+      # The entry comment length is stored in a 16-bit field, so a longer
+      # comment cannot be represented. Writing it anyway would silently
+      # truncate the length and corrupt the central directory.
+      if comment_size > 65_535
+        raise Error,
+              "Entry comment for '#{name}' is too long " \
+              "(#{comment_size} bytes; maximum is 65,535 bytes)"
+      end
+
       prep_cdir_zip64_extra
 
       if @fstype == ::Zip::FSTYPE_UNIX && !unix_file_type.nil?
