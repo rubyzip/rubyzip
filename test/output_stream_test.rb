@@ -470,6 +470,22 @@ class ZipOutputStreamTest < Minitest::Test
     end
   end
 
+  def test_write_nil_and_non_strings
+    [::Zip::Entry::DEFLATED, ::Zip::Entry::STORED].each do |method|
+      buffer = ::Zip::OutputStream.write_buffer do |zos|
+        zos.put_next_entry('test.txt', nil, nil, method)
+        assert_equal(4, zos.write('one '))
+        assert_equal(0, zos.write(nil))
+        assert_equal(2, zos.write(42))
+        zos << nil << :' two'
+      end
+
+      ::Zip::File.open_buffer(buffer) do |zf|
+        assert_equal('one 42 two', zf.read('test.txt'))
+      end
+    end
+  end
+
   def test_copy_raw_entry_reads_replaced_archive_at_same_path
     Dir.mktmpdir do |tmp|
       src = ::File.join(tmp, 'src.zip')

@@ -31,6 +31,18 @@ class DeflaterTest < Minitest::Test
     assert_equal(txt, inflated_txt)
   end
 
+  def test_output_operator_with_nil
+    out = ::StringIO.new(+''.b)
+    deflater = ::Zip::Deflater.new(out)
+    deflater << 'one '
+    deflater << nil
+    deflater << 'two'
+    deflater.finish
+
+    assert_equal(7, deflater.size)
+    assert_equal('one two', ::Zlib::Inflate.new(-::Zlib::MAX_WBITS).inflate(out.string))
+  end
+
   def test_default_compression
     txt = load_file('test/data/file2.txt')
 
