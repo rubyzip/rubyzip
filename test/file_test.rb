@@ -880,6 +880,78 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  # `gpbit3stored.zip` has data descriptors after its entries, and we don't write them.
+  def test_commit_clears_data_descriptor_flag
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      FileUtils.cp('test/data/gpbit3stored.zip', test_zip)
+
+      contents = ::Zip::File.open(test_zip) do |zf|
+        zf.get_output_stream('new.txt') { |f| f.write('new') }
+        zf.entries.reject { |e| e.name == 'new.txt' }.to_h { |e| [e.name, zf.read(e)] }
+      end
+
+      ::Zip::File.open(test_zip) do |zf|
+        assert_equal(contents.size + 1, zf.size)
+        zf.each { |entry| assert_equal(0, entry.gp_flags & 0b1000, entry.name) }
+      end
+
+      ::Zip::InputStream.open(test_zip) do |zis|
+        while (entry = zis.get_next_entry)
+          assert_equal(0, entry.gp_flags & 0b1000, entry.name)
+          assert_equal(contents.fetch(entry.name, 'new'), zis.read)
+        end
+      end
+    end
+  end
+
+  # The password check depends on the flag here, so it has to stay.
+  def test_commit_keeps_data_descriptor_flag_with_traditional_encryption
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      encrypter = ::Zip::TraditionalEncrypter.new('password')
+      ::Zip::OutputStream.open(test_zip, encrypter: encrypter) do |zos|
+        zos.put_next_entry('secret.txt')
+        zos.write('secret')
+      end
+
+      ::Zip::File.open(test_zip) do |zf|
+        zf.get_output_stream('new.txt') { |f| f.write('new') }
+      end
+
+      ::Zip::File.open(test_zip) do |zf|
+        entry = zf.get_entry('secret.txt')
+        assert_equal(0b1001, entry.gp_flags & 0b1001)
+
+        decrypter = ::Zip::TraditionalDecrypter.new('password')
+        assert_equal('secret', entry.get_input_stream(decrypter: decrypter, &:read))
+      end
+    end
+  end
+
+  # `zip-aes-256-gpbit3.zip` was made with bsdtar and has data descriptors after its entries.
+  def test_commit_clears_data_descriptor_flag_with_aes_encryption
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      FileUtils.cp('test/data/zip-aes-256-gpbit3.zip', test_zip)
+
+      ::Zip::File.open(test_zip) do |zf|
+        zf.get_output_stream('new.txt') { |f| f.write('new') }
+      end
+
+      decrypter = ::Zip::AESDecrypter.new('password', ::Zip::AESEncryption::STRENGTH_256_BIT)
+      ::Zip::File.open(test_zip) do |zf|
+        ['zip-aes-128.txt', 'zip-aes-256.txt'].each do |name|
+          entry = zf.get_entry(name)
+          assert_equal(0b0001, entry.gp_flags & 0b1001)
+
+          content = ::File.binread("test/data/#{name}")
+          assert_equal(content, entry.get_input_stream(decrypter: decrypter, &:read))
+        end
+      end
+    end
+  end
+
   def test_double_commit(filename = 'test/data/generated/double_commit_test.zip')
     ::FileUtils.touch('test/data/generated/test_double_commit1.txt')
     ::FileUtils.touch('test/data/generated/test_double_commit2.txt')

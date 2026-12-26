@@ -19,6 +19,9 @@ module Zip
     # Language encoding flag (EFS) bit
     EFS = 0b100000000000 # :nodoc:
 
+    # Data descriptor flag bit: the CRC and sizes follow the entry's data.
+    DATA_DESCRIPTOR_GPFLAG = 0b1000 # :nodoc:
+
     # Compression level flags (used as part of the gp flags).
     COMPRESSION_LEVEL_SUPERFAST_GPFLAG = 0b110 # :nodoc:
     COMPRESSION_LEVEL_FAST_GPFLAG = 0b100      # :nodoc:
@@ -398,9 +401,13 @@ module Zip
         raise SplitArchiveError if current_offset.zero?
 
         # Rewind, skipping the data descriptor, then try to read the local header again.
-        current_offset += 16
-        io.seek(current_offset)
-        read_local_header_fields(io)
+        # The descriptor is 8 bytes longer if its entry has a Zip64 field.
+        [16, 8].each do |length|
+          current_offset += length
+          io.seek(current_offset)
+          read_local_header_fields(io)
+          break if @header_signature == LOCAL_ENTRY_SIGNATURE
+        end
       end
 
       unless @header_signature == LOCAL_ENTRY_SIGNATURE
@@ -465,6 +472,14 @@ module Zip
       io << @name
       io << @extra.to_local_bin if @extra
       @local_header_size = io.tell - @local_header_offset
+    end
+
+    # Writes a data descriptor if the flag for it is set. Its sizes take 8 bytes
+    # each, instead of 4, if the local header has a Zip64 field.
+    def write_data_descriptor(io) # :nodoc:
+      return if gp_flags.nobits?(DATA_DESCRIPTOR_GPFLAG)
+
+      io << [SPLIT_FILE_SIGNATURE, crc, compressed_size, size].pack(zip64? ? 'VVQ<Q<' : 'VVVV')
     end
 
     def unpack_c_dir_entry(buf) # :nodoc:
