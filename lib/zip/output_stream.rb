@@ -198,6 +198,8 @@ module Zip
     def init_next_entry(entry)
       finalize_current_entry
       check_duplicate_name(entry, 'put_next_entry')
+      # An entry that was read from an archive still has its old method here.
+      entry.compression_method = Entry::STORED if entry.compression_level.zero?
       @encrypter.prepare_entry(entry)
       @cdir << entry
       entry.write_local_entry(@output_stream, suppress_extra_fields: @suppress_extra_fields)

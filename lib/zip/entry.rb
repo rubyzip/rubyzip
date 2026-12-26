@@ -89,8 +89,9 @@ module Zip
 
       @zipfile            = zipfile
       @comment            = comment || ''
-      @compression_method = compression_method || DEFLATED
       @compression_level  = compression_level || ::Zip.default_compression
+      @compression_method =
+        @compression_level == 0 ? STORED : (compression_method || DEFLATED)
       @compressed_size    = compressed_size || 0
       @crc                = crc || 0
       @size               = size
@@ -184,10 +185,10 @@ module Zip
 
     # Return the compression method for this entry.
     #
-    # Returns STORED if the entry is a directory or if the compression
-    # level is 0.
+    # Returns STORED if the entry is a directory or if it was created with a
+    # compression level of 0.
     def compression_method
-      return STORED if ftype == :directory || @compression_level == 0
+      return STORED if ftype == :directory
 
       @compression_method
     end
