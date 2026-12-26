@@ -485,6 +485,41 @@ class ZipOutputStreamTest < Minitest::Test
     end
   end
 
+  # The flag stays set with traditional encryption, so there has to be a descriptor.
+  def test_copy_raw_entry_writes_data_descriptor_with_traditional_encryption
+    encrypter = ::Zip::TraditionalEncrypter.new('password')
+    decrypter = ::Zip::TraditionalDecrypter.new('password')
+
+    # The sizes take 8 bytes each if the local header has a Zip64 field.
+    { false => 'VVQ<Q<', :zip64 => 'VVVV' }.each do |suppress, format|
+      source = ::Zip::OutputStream.write_buffer(
+        encrypter: encrypter, suppress_extra_fields: suppress
+      ) do |zos|
+        zos.put_next_entry('secret.txt')
+        zos.write('secret')
+      end
+      entry = ::Zip::File.open_buffer(source).get_entry('secret.txt')
+
+      buffer = ::Zip::OutputStream.write_buffer do |zos|
+        zos.copy_raw_entry(entry)
+        zos.put_next_entry('new.txt')
+        zos.write('new')
+      end
+
+      ::Zip::InputStream.open(buffer, decrypter: decrypter) do |zis|
+        copied = zis.get_next_entry
+        assert_equal(!suppress, copied.zip64?)
+        assert_equal('secret', zis.read)
+
+        descriptor = [0x08074b50, copied.crc, copied.compressed_size, copied.size].pack(format)
+        assert_equal(descriptor, buffer.string[copied.next_header_offset, descriptor.bytesize])
+
+        assert_equal('new.txt', zis.get_next_entry.name)
+        assert_equal('new', zis.read)
+      end
+    end
+  end
+
   def test_copy_raw_entry_reads_replaced_archive_at_same_path
     Dir.mktmpdir do |tmp|
       src = ::File.join(tmp, 'src.zip')
