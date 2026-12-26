@@ -211,6 +211,9 @@ module Zip
       def each(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false)
         return to_enum(:each, sep, limit, chomp: chomp) unless block_given?
 
+        line_limit = sep.respond_to?(:to_int) ? sep.to_int : limit
+        raise ArgumentError, 'invalid limit: 0 for each_line' if line_limit&.zero?
+
         while (line = gets(sep, limit, chomp: chomp))
           yield line
         end
