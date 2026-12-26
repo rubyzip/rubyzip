@@ -473,6 +473,28 @@ class FileNonmutatingTest < Minitest::Test
     end
   end
 
+  def test_foreach_without_block
+    buffer = Zip::File.open_buffer(create: true) do |zf|
+      zf.get_output_stream('lines.txt') { |stream| stream.write("first|second\nthird\n") }
+    end
+
+    Zip::File.open_buffer(buffer) do |zf|
+      lines = zf.file.foreach('lines.txt')
+      assert_instance_of(Enumerator, lines)
+      assert_equal(["first|second\n", "third\n"], lines.to_a)
+
+      records = zf.file.foreach('lines.txt', '|')
+      assert_instance_of(Enumerator, records)
+      assert_equal(['first|', "second\nthird\n"], records.to_a)
+    end
+  end
+
+  def test_foreach_enumerator_validates_path_when_iterated
+    missing = @zip_file.file.foreach('noSuchEntry')
+    assert_instance_of(Enumerator, missing)
+    assert_raises(Errno::ENOENT) { missing.to_a }
+  end
+
   def test_glob
     ::Zip::File.open('test/data/globTest.zip') do |zf|
       {
