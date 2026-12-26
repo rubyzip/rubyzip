@@ -63,6 +63,15 @@ class AbstractOutputStreamTest < Minitest::Test
     assert_equal('AA', @output_stream.buffer)
   end
 
+  def test_putc_writes_one_character
+    @output_stream.putc('xyz')
+    assert_equal('x', @output_stream.buffer)
+    @output_stream.putc("\u00e9a")
+    assert_equal("x\u00e9", @output_stream.buffer)
+    @output_stream.putc(321)
+    assert_equal("x\u00e9A", @output_stream.buffer)
+  end
+
   def test_puts
     @output_stream.puts
     assert_equal("\n", @output_stream.buffer)
