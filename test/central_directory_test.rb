@@ -222,6 +222,44 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert_equal(cdir.entries.sort, cdir_readback.entries.sort)
   end
 
+  def test_write_to_stream_with_too_long_archive_comment
+    # The archive comment length is a 16-bit field. A longer comment used
+    # to be written anyway, producing an archive that could not be read
+    # back because its end of central directory record could not be found.
+    cdir = ::Zip::CentralDirectory.new([], 'x' * 65_536)
+
+    error = assert_raises(::Zip::Error) do
+      cdir.write_to_stream(StringIO.new(''.b))
+    end
+    assert_match(/Archive comment is too long/, error.message)
+  end
+
+  def test_write_to_stream_with_too_long_entry_comment
+    # The entry comment length is a 16-bit field. A longer comment used
+    # to be written anyway, silently truncating the stored length.
+    entries = [::Zip::Entry.new('file.zip', 'entry.txt', comment: 'x' * 65_536)]
+    cdir = ::Zip::CentralDirectory.new(entries)
+
+    error = assert_raises(::Zip::Error) do
+      cdir.write_to_stream(StringIO.new(''.b))
+    end
+    assert_match(/Entry comment for 'entry\.txt' is too long/, error.message)
+  end
+
+  def test_write_to_stream_with_max_length_comments
+    entries = [::Zip::Entry.new('file.zip', 'entry.txt', comment: 'y' * 65_535)]
+    cdir = ::Zip::CentralDirectory.new(entries, 'x' * 65_535)
+    io = StringIO.new(''.b)
+    cdir.write_to_stream(io)
+
+    cdir_readback = ::Zip::CentralDirectory.new
+    io.rewind
+    cdir_readback.read_from_stream(io)
+
+    assert_equal('x' * 65_535, cdir_readback.comment)
+    assert_equal('y' * 65_535, cdir_readback.entries.first.comment)
+  end
+
   def test_write64_to_stream_65536_entries
     skip unless ENV['FULL_ZIP64_TEST']
 

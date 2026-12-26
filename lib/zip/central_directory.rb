@@ -40,6 +40,15 @@ module Zip
     end
 
     def write_to_stream(io, suppress_extra_fields: false) # :nodoc:
+      # The archive comment length is stored in a 16-bit field, so a longer
+      # comment cannot be represented. Writing it anyway would produce an
+      # archive whose end of central directory record cannot be found.
+      if @comment && @comment.bytesize > MAX_FILE_COMMENT_SIZE
+        raise Error,
+              "Archive comment is too long (#{@comment.bytesize} bytes; " \
+        "maximum is #{MAX_FILE_COMMENT_SIZE} bytes)"
+      end
+
       cdir_offset = io.tell
       @entry_set.each do |entry|
         entry.write_c_dir_entry(io, suppress_extra_fields: suppress_extra_fields)
