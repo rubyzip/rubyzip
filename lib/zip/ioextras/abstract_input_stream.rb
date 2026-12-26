@@ -41,7 +41,10 @@ module Zip
       # encoding of `out_string`, if `out_string` is given; `ASCII-8BIT`,
       # otherwise.
       def read(maxlen = nil, out_string = nil) # rubocop:disable Metrics/PerceivedComplexity,Metrics/CyclomaticComplexity
-        return (maxlen.nil? || maxlen.zero? ? '' : nil) if eof?
+        if eof?
+          out_string&.clear
+          return maxlen.nil? || maxlen.zero? ? out_string || '' : nil
+        end
 
         buffered = @output_buffer.bytesize - @output_buffer_pos
         tbuf = if buffered > 0
@@ -61,9 +64,10 @@ module Zip
                end
 
         if tbuf.nil? || tbuf.empty?
+          out_string&.clear
           return nil if maxlen&.positive?
 
-          return ''
+          return out_string || ''
         end
 
         @pos += tbuf.length
