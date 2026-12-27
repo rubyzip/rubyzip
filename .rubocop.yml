@@ -77,6 +77,11 @@ Naming/VariableNumber:
   Exclude:
     - 'test/file_permissions_test.rb'
 
+# Allow this in this file because the data was written by the test itself.
+Security/MarshalLoad:
+  Exclude:
+    - 'test/ractor_test.rb'
+
 # Need to allow accessors in Entry to be separated for doc purposes.
 Style/AccessorGrouping:
   Exclude:
