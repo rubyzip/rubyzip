@@ -1,11 +1,15 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require 'timeout'
 require 'zip/filesystem'
 
 class RactorTest < Minitest::Test
   DATA_DIR = 'test/data'
   OUT_DIR = 'test/data/generated'
+
+  # Seconds to wait for a Ractor, which needs a fraction of a second.
+  RACTOR_TIMEOUT = 60
 
   # An extra field registered after rubyzip has loaded, as a third party would.
   class RactorField < ::Zip::ExtraField::Generic
@@ -204,12 +208,15 @@ class RactorTest < Minitest::Test
   private
 
   # Run the block in a new Ractor, and return its result. Raise the error
-  # that stopped the Ractor, if any, rather than Ractor::RemoteError.
+  # that stopped the Ractor, if any, rather than Ractor::RemoteError. Fail,
+  # rather than block the whole suite, if the Ractor does not finish.
   def in_ractor(...)
     experimental = Warning[:experimental]
     Warning[:experimental] = false
     ractor = Ractor.new(...)
-    ractor.respond_to?(:value) ? ractor.value : ractor.take
+    Timeout.timeout(RACTOR_TIMEOUT, nil, "Ractor not finished after #{RACTOR_TIMEOUT} seconds.") do
+      ractor.respond_to?(:value) ? ractor.value : ractor.take
+    end
   rescue Ractor::RemoteError => e
     raise e.cause, cause: nil
   ensure
