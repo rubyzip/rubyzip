@@ -130,6 +130,11 @@ class FileNonmutatingTest < Minitest::Test
 
     assert_equal(72, @zip_file.file.stat('file1').size?)
     assert_nil(@zip_file.file.stat('dir2/dir21').size?)
+
+    ::Zip::File.open('test/data/generated/5entry.zip') do |zf|
+      assert_nil(zf.file.size?('test/data/generated/empty.txt'))
+      assert_nil(zf.file.stat('test/data/generated/empty.txt').size?)
+    end
   end
 
   def test_file?
