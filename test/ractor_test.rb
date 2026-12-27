@@ -173,6 +173,59 @@ class RactorTest < Minitest::Test
     assert_equal([%w[dir1 dir2 file1], true, file1], result)
   end
 
+  def test_input_stream_lines
+    first = "one\n"
+    second = "two\n"
+    buffer = Zip::OutputStream.write_buffer(StringIO.new) do |zos|
+      %w[gets limit paragraph readline readlines each].each do |name|
+        zos.put_next_entry(name)
+        zos.write "#{first}\n#{second}"
+      end
+    end.string.freeze
+
+    result = in_ractor(buffer) do |zip|
+      Zip::InputStream.open(StringIO.new(zip)) do |zis|
+        [
+          -> { zis.gets }, -> { zis.gets(2) }, -> { zis.gets('') },
+          -> { zis.readline }, -> { zis.readlines }, -> { zis.each_line.to_a }
+        ].map do |read|
+          zis.get_next_entry
+          read.call
+        end
+      end
+    end
+
+    lines = [first, "\n", second]
+    assert_equal([first, 'on', "#{first}\n", first, lines, lines], result)
+  end
+
+  def test_output_stream_print
+    buffer = in_ractor do
+      Zip::OutputStream.write_buffer(StringIO.new) do |zos|
+        zos.put_next_entry('print.txt')
+        zos.print 'Printed ', 'in a Ractor.'
+      end.string
+    end
+
+    Zip::InputStream.open(StringIO.new(buffer)) do |zis|
+      zis.get_next_entry
+      assert_equal('Printed in a Ractor.', zis.read)
+    end
+  end
+
+  def test_filesystem_lines
+    path = "#{DATA_DIR}/zipWithDirs.zip"
+    lines = Zip::File.open(path) { |zip| zip.file.readlines('file1') }
+
+    result = in_ractor(path) do |zip_path|
+      Zip::File.open(zip_path) do |zip|
+        [zip.file.readlines('file1'), zip.file.foreach('file1').to_a]
+      end
+    end
+
+    assert_equal([lines, lines], result)
+  end
+
   def test_traditional_encryption
     result = in_ractor do
       buffer = Zip::OutputStream.write_buffer(
