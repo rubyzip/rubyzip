@@ -1,3 +1,29 @@
+# 3.10.0 (2026-12-27)
+
+- Keep access and creation times aligned when merging UT fields. [#705](https://github.com/rubyzip/rubyzip/pull/705)
+- Fix Zip::File.split partial names for zip names with special characters. [#708](https://github.com/rubyzip/rubyzip/pull/708)
+- Raise Zip::Error when opening an empty buffer. [#712](https://github.com/rubyzip/rubyzip/pull/712)
+- Report the Unix mode of new and changed entries in the filesystem adapter. [#709](https://github.com/rubyzip/rubyzip/pull/709)
+- Keep the UTC offset when setting entry times. [#713](https://github.com/rubyzip/rubyzip/pull/713)
+- Write only the first character or the low byte in putc. [#718](https://github.com/rubyzip/rubyzip/pull/718)
+- Raise ArgumentError for a zero limit in readlines and each_line. [#717](https://github.com/rubyzip/rubyzip/pull/717)
+- Return nil from FileSystem size? for empty files. [#726](https://github.com/rubyzip/rubyzip/pull/726)
+- Reject archives with overlapping local entries.
+
+Tooling/internal:
+
+- Reuse source file handle across unchanged entries in `Zip::File#commit`. [#706](https://github.com/rubyzip/rubyzip/pull/706)
+- Remove old JRuby workarounds in the Gemfile.
+- Read local extra fields when the Zip64 field has no offset.
+- Fix writing a buffer back over its own source.
+- Various updates to Actions. [#715](https://github.com/rubyzip/rubyzip/pull/715)
+- Return true from eof? for empty deflated entries. [#710](https://github.com/rubyzip/rubyzip/pull/710)
+- Empty the output buffer of read at the end of the stream. [#716](https://github.com/rubyzip/rubyzip/pull/716)
+- Add `irb` to the development dependencies.
+- Write nil and other non-strings to deflated entries. [#720](https://github.com/rubyzip/rubyzip/pull/720)
+- Return working enumerators from the filesystem adapter's foreach without a block. [#723](https://github.com/rubyzip/rubyzip/pull/723)
+- Add logic to validate extra fields before writing them.
+
 # 3.9.0 (2026-12-21)
 
 - Skip extracting `Entry`s with a NULL byte in their name. [#703](https://github.com/rubyzip/rubyzip/issues/703)
