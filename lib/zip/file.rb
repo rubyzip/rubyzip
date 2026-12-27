@@ -245,7 +245,7 @@ module Zip
             @name, entry.to_s, comment: comment, extra: extra,
             compressed_size: compressed_size, crc: crc, size: size,
             compression_method: compression_method,
-            compression_level: compression_level, time: time
+            compression_level: compression_level || @compression_level, time: time
           )
         end
       if new_entry.directory?
