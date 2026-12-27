@@ -109,6 +109,29 @@ module Zip
     end
   end
 
+  # Error raised if the CRC-32 checksum computed while reading an entry does
+  # not match the checksum recorded in its header.
+  class EntryCrcError < Error
+    # The entry and the expected and actual CRC-32 checksums.
+    attr_reader :entry, :expected_crc, :actual_crc
+
+    # Create a new EntryCrcError with the specified entry and checksums.
+    def initialize(entry, expected_crc, actual_crc)
+      super()
+      @entry = entry
+      @expected_crc = expected_crc
+      @actual_crc = actual_crc
+    end
+
+    # The message returned by this error.
+    def message
+      format(
+        "Entry '%<name>s' CRC-32 mismatch: expected 0x%<expected>08x, got 0x%<actual>08x.",
+        name: @entry.name, expected: @expected_crc, actual: @actual_crc
+      )
+    end
+  end
+
   class EntryNumberMismatchError < Error
     # Create a new EntryNumberMismatchError with the specified size and size in bytes.
     def initialize(size, size_in_bytes)

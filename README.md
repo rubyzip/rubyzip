@@ -498,6 +498,26 @@ Note that if you use the lower level `Zip::InputStream` interface directly, some
 
 Data is inflated in chunks, so slightly more than the reported size might be held in memory before the error is raised. With the default `Zip.inflater_chunk_size` of 4096 bytes this is at most about 4MiB; raising `Zip.inflater_chunk_size` raises this limit in proportion.
 
+### Entry CRC Validation
+
+You can enable CRC-32 checksum validation when reading or extracting entries with:
+
+```ruby
+Zip.validate_entry_crcs = true
+```
+
+When enabled, rubyzip computes the CRC-32 checksum of decompressed bytes as an entry is read and raises `Zip::EntryCrcError` if it does not match the CRC recorded in the archive header. This applies to `Zip::File#read`, `Zip::Entry#extract`, `Zip::Entry#get_input_stream`, and `Zip::InputStream`.
+
+Keep the following limitations in mind:
+
+* The checksum can only be compared once the end of an entry is reached, so streaming callers may already have received earlier chunks before `Zip::EntryCrcError` is raised.
+* Entries that are only read partially are never checked.
+* As with `Zip::EntrySizeError`, a failing `extract` may leave a partially written file on disk.
+* AE-2 encrypted entries (which do not store a CRC-32 and are verified by their AES authentication tag instead) and streamed entries whose local header omits the CRC cannot be checked.
+* CRC-32 is an error detection checksum for accidental corruption, not a cryptographic defense against deliberate tampering.
+
+It is likely that this check will be enabled by default in version 4.
+
 ### Compression level
 
 When adding entries to a zip archive you can set the compression level to trade-off compressed size against compression speed. By default this is set to the same as the underlying Zlib library's default (`Zlib::DEFAULT_COMPRESSION`), which is somewhere in the middle.

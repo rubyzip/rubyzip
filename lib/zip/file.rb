@@ -219,6 +219,9 @@ module Zip
     #
     # Unless Zip.validate_entry_sizes is false, reading from the stream raises
     # EntrySizeError if the entry holds more data than its declared size.
+    # When Zip.validate_entry_crcs is true, reading to the end of the stream
+    # raises EntryCrcError if the computed CRC-32 does not match the declared
+    # CRC.
     def get_input_stream(entry, &a_proc)
       target = entry.kind_of?(Entry) ? entry : get_entry(entry)
       target = target.first if target.kind_of?(Array)
@@ -271,7 +274,9 @@ module Zip
     # Returns a string containing the contents of the specified entry.
     #
     # Unless Zip.validate_entry_sizes is false, raises EntrySizeError if the
-    # entry holds more data than its declared size.
+    # entry holds more data than its declared size. When
+    # Zip.validate_entry_crcs is true, raises EntryCrcError if the computed
+    # CRC-32 does not match the declared CRC.
     def read(entry)
       get_input_stream(entry, &:read)
     end

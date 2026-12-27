@@ -57,6 +57,7 @@ module Zip
                 :allow_duplicate_entry_names,
                 :force_entry_names_encoding,
                 :validate_entry_sizes,
+                :validate_entry_crcs,
                 :validate_declared_number_of_entries,
                 :inflater_chunk_size
 
@@ -84,6 +85,7 @@ module Zip
     @allow_duplicate_entry_names = false
     @force_entry_names_encoding = nil
     @validate_entry_sizes = true
+    @validate_entry_crcs = false # Set this to `true` in v4.0.0?
     @validate_declared_number_of_entries = false # Set this to `true` in v4.0.0?
     @inflater_chunk_size = 4096
   end

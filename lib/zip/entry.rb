@@ -695,6 +695,9 @@ module Zip
     #
     # Unless `Zip.validate_entry_sizes` is `false`, reading from the stream
     # raises EntrySizeError if the entry holds more data than its #size.
+    # When `Zip.validate_entry_crcs` is `true`, reading to the end of the
+    # stream raises EntryCrcError if the computed CRC-32 does not match the
+    # declared CRC.
     #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)

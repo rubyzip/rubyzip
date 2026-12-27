@@ -76,6 +76,10 @@ class ZipSettingsTest < Minitest::Test
     refute(Zip.allow_duplicate_entry_names)
   end
 
+  def test_default_validate_entry_crcs
+    refute(Zip.validate_entry_crcs)
+  end
+
   def test_true_continue_on_exists_proc_with_duplicates_allowed
     Zip.continue_on_exists_proc = true
     Zip.allow_duplicate_entry_names = true

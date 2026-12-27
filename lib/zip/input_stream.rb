@@ -42,6 +42,13 @@ module Zip
   # EntrySizeError if an entry holds more data than its declared size. This
   # cannot be checked for entries that do not declare a size.
   #
+  # When `Zip.validate_entry_crcs` is `true`, reaching the end of an entry
+  # raises EntryCrcError if the computed CRC-32 does not match the declared
+  # CRC. Earlier chunks may already have been returned before the end of the
+  # entry is reached, and entries read only partially are not checked. This
+  # cannot be checked for AE-2 encrypted entries or streamed entries whose
+  # local header does not record a CRC.
+  #
   # java.util.zip.ZipInputStream is the original inspiration for this
   # class.
   class InputStream
@@ -64,6 +71,8 @@ module Zip
       @decrypter = decrypter
       @current_entry = nil
       @complete_entry = nil
+      @crc = 0
+      @expected_crc = nil
     end
 
     # Close this InputStream. All further IO will raise an IOError.
@@ -168,6 +177,8 @@ module Zip
 
     def open_entry # :nodoc:
       @current_entry = ::Zip::Entry.read_local_entry(@archive_io)
+      @crc = 0
+      @expected_crc = declared_entry_crc
       return if @current_entry.nil?
 
       if @current_entry.incomplete? && @current_entry.compressed_size == 0 && !@complete_entry
@@ -239,6 +250,7 @@ module Zip
     def produce_input(maxlen = CHUNK_SIZE) # :nodoc:
       output = @decompressor.read(limit_to_entry_size(maxlen))
       check_entry_size(output)
+      @crc = ::Zlib.crc32(output, @crc) if output && @expected_crc
       verify_entry_integrity
       output
     end
@@ -309,7 +321,25 @@ module Zip
     # finished, make sure that all of the encrypted data has been consumed
     # and verified.
     def verify_entry_integrity
-      @decrypted_io.finish! if @decrypted_io && @decompressor.eof?
+      # `Inflater#eof?` can read ahead, so only ask if there is something to verify.
+      return unless (@decrypted_io || @expected_crc) && @decompressor.eof?
+
+      @decrypted_io&.finish!
+      return if @expected_crc.nil? || @crc == @expected_crc
+
+      raise EntryCrcError.new(@complete_entry || @current_entry, @expected_crc, @crc)
+    end
+
+    # The CRC the caller can see: the central directory's, if we have it.
+    # Returns `nil` if there is nothing to check against. AE-2 entries do not
+    # store a CRC; AE-1 entries do.
+    def declared_entry_crc
+      return if !Zip.validate_entry_crcs || @current_entry.nil?
+      return if @current_entry.extra[:aes]&.vendor_version == ::Zip::AESEncryption::VERSION_AE_2
+      return @complete_entry.crc if @complete_entry
+      return if @current_entry.incomplete? && @current_entry.crc.zero?
+
+      @current_entry.crc
     end
   end
 end
