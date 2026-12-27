@@ -95,6 +95,25 @@ class ZipExtraFieldTest < Minitest::Test
     assert_nil(ut.mtime)
   end
 
+  def test_known_field_id_without_size
+    # A known field ID followed by fewer than two bytes can't hold a size,
+    # so it is kept as unknown data rather than raising.
+    ['UT', "UT\x01", "\x01\x00\x01"].each do |str|
+      extra = ::Zip::ExtraField.new(str)
+
+      assert_equal([:unknown], extra.keys)
+      assert_equal(str.b, extra[:unknown].to_c_dir_bin.b)
+    end
+  end
+
+  def test_known_field_after_valid_field_without_size
+    ut = "UT\x05\x00\x01\x00\x00\x00\x00"
+    extra = ::Zip::ExtraField.new("#{ut}UT\x01")
+
+    assert_equal([:universaltime, :unknown].sort, extra.keys.sort)
+    assert_equal("UT\x01".b, extra[:unknown].to_c_dir_bin.b)
+  end
+
   def test_ntfs
     str = +"\x0A\x00 \x00\x00\x00\x00\x00\x01\x00\x18\x00\xC0\x81\x17\xE8B\xCE\xCF\x01\xC0\x81\x17\xE8B\xCE\xCF\x01\xC0\x81\x17\xE8B\xCE\xCF\x01"
     extra = ::Zip::ExtraField.new(str)
@@ -225,5 +244,66 @@ class ZipExtraFieldTest < Minitest::Test
     refute(extra.member?(:unknown))
     refute(extra.member?(:zip64))
     assert_equal(1, extra.keys.size)
+  end
+
+  def test_invalid_fields_are_not_written
+    iunix = "Ux\x04\x00\xE8\x03\xE8\x03".b
+    bad_ut = "UT\x01\x00\x01".b # Claims mtime, but doesn't have it.
+    extra = ::Zip::ExtraField.new(bad_ut + iunix)
+    extra.merge('foo')
+
+    assert(extra.member?(:universaltime))
+    refute_predicate(extra[:universaltime], :valid?)
+    assert_predicate(extra[:iunix], :valid?)
+
+    # IUnix has no data in the central directory header.
+    assert_equal("Ux\x00\x00foo".b, extra.to_c_dir_bin)
+    assert_equal(iunix, extra.to_local_bin)
+    assert_equal(extra.to_c_dir_bin.bytesize, extra.c_dir_size)
+    assert_equal(extra.to_local_bin.bytesize, extra.local_size)
+  end
+
+  def test_warn_invalid_fields_once
+    extra = ::Zip::ExtraField.new("UT\x01\x00\x01".b)
+
+    assert_output('', /skipping invalid 'universaltime' extra field in zip entry 'test.txt'/) do
+      extra.warn_invalid_fields('test.txt')
+    end
+
+    assert_silent { extra.warn_invalid_fields('test.txt') }
+  end
+
+  def test_no_warning_for_valid_fields
+    extra = ::Zip::ExtraField.new("UT\x05\x00\x01PS>A".b)
+    assert_silent { extra.warn_invalid_fields('test.txt') }
+  end
+
+  # Zip64 is never skipped, as the entry's headers depend on it.
+  def test_zip64_always_valid
+    extra = ::Zip::ExtraField.new
+    zip64 = extra.create(:zip64)
+    assert_predicate(zip64, :valid?)
+
+    zip64.original_size = 5_000_000_000
+    assert_predicate(zip64, :valid?)
+    refute_empty(extra.to_c_dir_bin)
+  end
+
+  # Values that the header says are in the Zip64 field, but that are not, are
+  # returned as nil rather than as the 0xFFFFFFFF placeholder.
+  def test_zip64_parse_with_missing_values
+    zip64 = ::Zip::ExtraField::Zip64.new("\x01\x00\x08\x00".b + [42].pack('Q<'))
+    assert_equal([42, nil, 10, nil], zip64.parse(0xFFFFFFFF, 0xFFFFFFFF, 10))
+
+    zip64 = ::Zip::ExtraField::Zip64.new("\x01\x00\x03\x00abc".b)
+    assert_equal([nil, 5, nil, nil], zip64.parse(0xFFFFFFFF, 5, 0xFFFFFFFF))
+  end
+
+  def test_zip64_parse_with_all_values
+    zip64 = ::Zip::ExtraField::Zip64.new("\x01\x00\x1C\x00".b + [1, 2, 3, 4].pack('Q<Q<Q<V'))
+    assert_equal([1, 2, 3, 4], zip64.parse(0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF))
+
+    zip64 = ::Zip::ExtraField::Zip64.new("\x01\x00\x08\x00".b + [1].pack('Q<'))
+    assert_equal([5, 6, 1, nil], zip64.parse(5, 6, 0xFFFFFFFF))
   end
 end

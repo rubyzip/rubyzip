@@ -46,6 +46,8 @@ module Zip
       @suppress_extra_fields = suppress_extra_fields
       @closed = false
       @current_entry = nil
+      @raw_source_path = nil
+      @raw_source_io = nil
     end
 
     class << self
@@ -139,16 +141,39 @@ module Zip
       src_pos = entry.local_header_offset
       entry.write_local_entry(@output_stream)
       @compressor = NullCompressor.instance
-      entry.get_raw_input_stream do |is|
-        is.seek(src_pos, IO::SEEK_SET)
-        ::Zip::Entry.read_local_entry(is)
-        IOExtras.copy_stream_n(@output_stream, is, entry.compressed_size)
+      if @raw_source_path && entry.zipfile == @raw_source_path
+        @raw_source_io ||= ::File.open(@raw_source_path, 'rb')
+        copy_raw_entry_data(entry, @raw_source_io, src_pos)
+      else
+        entry.get_raw_input_stream { |is| copy_raw_entry_data(entry, is, src_pos) }
       end
       @compressor = NullCompressor.instance
       @current_entry = nil
     end
 
+    # Shares a single read handle for raw-copied entries belonging to
+    # +source_path+ for the duration of the block.
+    def with_raw_source(source_path) # :nodoc:
+      return yield if source_path.respond_to?(:seek) && source_path.respond_to?(:read)
+
+      prev_path = @raw_source_path
+      prev_io = @raw_source_io
+      @raw_source_path = source_path
+      @raw_source_io = nil
+      yield
+    ensure
+      @raw_source_io&.close
+      @raw_source_path = prev_path
+      @raw_source_io = prev_io
+    end
+
     private
+
+    def copy_raw_entry_data(entry, io, src_pos)
+      io.seek(src_pos, IO::SEEK_SET)
+      ::Zip::Entry.read_local_entry(io)
+      IOExtras.copy_stream_n(@output_stream, io, entry.compressed_size)
+    end
 
     def finalize_current_entry
       return unless @current_entry

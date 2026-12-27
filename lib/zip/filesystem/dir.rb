@@ -50,6 +50,8 @@ module Zip
       end
 
       def foreach(directory_name)
+        return enum_for(:foreach, directory_name) unless block_given?
+
         unless @file.stat(directory_name).directory?
           raise Errno::ENOTDIR, directory_name
         end
@@ -62,6 +64,7 @@ module Zip
           match = subdir_entry_regex.match(filename)
           yield(match[1]) unless match.nil?
         end
+        nil
       end
 
       def delete(entry_name)

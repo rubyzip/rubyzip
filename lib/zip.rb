@@ -52,6 +52,7 @@ module Zip
                 :default_compression,
                 :write_zip64_support,
                 :warn_invalid_date,
+                :warn_invalid_extra_fields,
                 :case_insensitive_match,
                 :allow_duplicate_entry_names,
                 :force_entry_names_encoding,
@@ -78,6 +79,7 @@ module Zip
     @default_compression = Zlib::DEFAULT_COMPRESSION
     @write_zip64_support = true
     @warn_invalid_date = true
+    @warn_invalid_extra_fields = true
     @case_insensitive_match = false
     @allow_duplicate_entry_names = false
     @force_entry_names_encoding = nil

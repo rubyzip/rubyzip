@@ -113,7 +113,7 @@ module Zip
     end
 
     def unpack_64_e_o_c_d(buffer) # :nodoc:
-      _, # ZIP64_END_OF_CD_SIG. We know we have this at this point.
+      signature,
       size_of_zip64_e_o_c_d,
       _version_made_by,
       _version_needed_for_extract,
@@ -124,8 +124,18 @@ module Zip
       size_in_bytes,
       @cdir_offset = buffer.unpack('VQ<vvVVQ<Q<Q<Q<')
 
+      # In a damaged file the locator can point at anything, and a stray
+      # signature can be too close to the locator to start a whole record.
+      unless signature == ZIP64_END_OF_CD_SIG
+        raise Error, 'Zip64 end of central directory signature not found'
+      end
+      if buffer.bytesize < ZIP64_STATIC_EOCD_SIZE
+        raise Error, 'Zip64 end of central directory record is truncated'
+      end
+
       validate_size!(@size, size_in_bytes)
 
+      # The size of the record can be wrong, so only take the data we have.
       zip64_extensible_data_size =
         size_of_zip64_e_o_c_d - ZIP64_STATIC_EOCD_SIZE + 12
       @zip64_extensible_data = if zip64_extensible_data_size.zero?
@@ -133,7 +143,7 @@ module Zip
                                else
                                  buffer.slice(
                                    ZIP64_STATIC_EOCD_SIZE,
-                                   zip64_extensible_data_size
+                                   [zip64_extensible_data_size, buffer.bytesize].min
                                  )
                                end
     end
@@ -148,6 +158,12 @@ module Zip
     # Unpack the EOCD and return a boolean indicating whether this header is
     # complete without needing Zip64 extensions.
     def unpack_e_o_c_d(buffer) # :nodoc:
+      # A file that has been cut short can have the signature, but not the
+      # rest of the record.
+      if buffer.bytesize < STATIC_EOCD_SIZE
+        raise Error, 'Zip end of central directory record is truncated'
+      end
+
       _, # END_OF_CD_SIG. We know we have this at this point.
       number_of_this_disk,
       number_of_disk_with_start_of_cdir,
@@ -174,46 +190,105 @@ module Zip
 
     def read_central_directory_entries(io) # :nodoc:
       # `StringIO` doesn't raise `EINVAL` if you seek beyond the current end,
-      # so we need to catch that *and* query `io#eof?` here.
+      # so we need to catch that *and* query `io#eof?` here. An offset that is
+      # too big for `seek` to take at all (`RangeError`) is beyond the end too.
       eof = false
       begin
         io.seek(@cdir_offset, IO::SEEK_SET)
-      rescue Errno::EINVAL
+      rescue Errno::EINVAL, RangeError
         eof = true
       end
       raise Error, 'Zip consistency problem while reading central directory entry' if eof || io.eof?
 
+      init_local_header_budget(io)
+
+      local_entries = []
       @entry_set = EntrySet.new
       @size.times do
         entry = Entry.read_c_dir_entry(io)
         break unless entry
 
-        offset = if entry.zip64?
-                   entry.extra[:zip64].relative_header_offset
-                 else
-                   entry.local_header_offset
-                 end
+        # The Zip64 extra field only holds the offset if it doesn't fit in
+        # the 32 bits available in the central directory header.
+        offset = entry.extra[:zip64].relative_header_offset if entry.zip64?
+        offset ||= entry.local_header_offset
 
-        unless offset.nil?
-          io_save = io.tell
-          io.seek(offset, IO::SEEK_SET)
-          entry.read_extra_field(read_local_extra_field(io), local: true)
-          io.seek(io_save, IO::SEEK_SET)
+        io_save = io.tell
+        io.seek(offset, IO::SEEK_SET)
+        header_start, header_length, extra = read_local_header(io, offset)
+        entry.read_extra_field(header_start.nil? ? '' : extra, local: true)
+        io.seek(io_save, IO::SEEK_SET)
+
+        unless header_start.nil?
+          local_entries << [header_start, header_start + header_length + entry.compressed_size]
         end
 
         @entry_set << entry
       end
+
+      check_for_overlapping_local_entries(local_entries)
     end
 
-    def read_local_extra_field(io)
-      buf = io.read(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) || ''
-      return '' unless buf.bytesize == ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH
+    # In a well-formed archive each entry has its own local header and data,
+    # and these never overlap. If they did, the same data could be read, and
+    # inflated, once for each entry that points at it.
+    def check_for_overlapping_local_entries(local_entries)
+      local_entries.sort!
+      local_entries.each_cons(2) do |(_, previous_end), (start, _)|
+        next unless start < previous_end
 
-      head, _, _, _, _, _, _, _, _, _, n_len, e_len = buf.unpack('VCCvvvvVVVvv')
-      return '' unless head == ::Zip::LOCAL_ENTRY_SIGNATURE
+        raise Error, 'Zip consistency problem: overlapping local entries'
+      end
+    end
+
+    # In a well-formed archive local headers do not overlap, so the total
+    # size of all of the local headers cannot be more than the size of the
+    # archive itself. Track this while reading local headers so that a small
+    # archive cannot cause the same data to be read and stored repeatedly.
+    def init_local_header_budget(io)
+      io_save = io.tell
+      io.seek(0, IO::SEEK_END)
+      @local_header_budget = io.tell
+      io.seek(io_save, IO::SEEK_SET)
+    end
+
+    def consume_local_header_budget(length)
+      @local_header_budget -= length
+      return unless @local_header_budget.negative?
+
+      raise Error, 'Zip consistency problem: local headers exceed archive size'
+    end
+
+    # Reads the local header at `offset`, and returns its start, its length
+    # and its extra field. Returns nil if there is no local header there.
+    def read_local_header(io, offset)
+      head, n_len, e_len = read_local_static_header(io)
+
+      # Skip a data descriptor in front of the header, as Entry#read_local_entry
+      # does, so that the header which is read later is the one checked here.
+      if head == ::Zip::SPLIT_FILE_SIGNATURE && offset.positive?
+        offset += 16
+        io.seek(offset, IO::SEEK_SET)
+        head, n_len, e_len = read_local_static_header(io)
+      end
+      return unless head == ::Zip::LOCAL_ENTRY_SIGNATURE
+
+      # Check before reading the extra field, so it is never allocated.
+      header_length = ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH + n_len + e_len
+      consume_local_header_budget(header_length)
 
       io.seek(n_len, IO::SEEK_CUR) # Skip over the entry name.
-      io.read(e_len)
+      [offset, header_length, io.read(e_len)]
+    end
+
+    # Returns the signature, name length and extra field length of the local
+    # header at the current position, or nil if it is truncated.
+    def read_local_static_header(io)
+      buf = io.read(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) || ''
+      return unless buf.bytesize == ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH
+
+      head, _, _, _, _, _, _, _, _, _, n_len, e_len = buf.unpack('VCCvvvvVVVvv')
+      [head, n_len, e_len]
     end
 
     def read_eocds(io) # :nodoc:
@@ -247,8 +322,15 @@ module Zip
             raise Error, 'Zip64 end of central directory signature not found'
           end
 
+          # A damaged locator can point anywhere, but there has to be room for
+          # the whole record between where it points and the locator itself.
+          zip64_eocd_size = base_location + zip64_eocd_locator - zip64_eocd_location
+          if zip64_eocd_size < ZIP64_STATIC_EOCD_SIZE
+            raise Error, 'Zip64 end of central directory signature not found'
+          end
+
           io.seek(zip64_eocd_location, IO::SEEK_SET)
-          io.read(base_location + zip64_eocd_locator - zip64_eocd_location)
+          io.read(zip64_eocd_size)
         end
 
       # Finally, unpack the Zip64 EOCD.

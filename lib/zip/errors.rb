@@ -109,6 +109,35 @@ module Zip
     end
   end
 
+  # Error raised if the data read from an entry does not match its CRC-32.
+  class EntryCRCError < Error
+    # The entry that has caused this error.
+    attr_reader :entry
+
+    # The CRC-32 that the entry declares.
+    attr_reader :expected_crc
+
+    # The CRC-32 of the data that was read from the entry.
+    attr_reader :actual_crc
+
+    # Create a new EntryCRCError with the specified entry and CRC-32s.
+    def initialize(entry, expected_crc, actual_crc)
+      super()
+      @entry = entry
+      @expected_crc = expected_crc
+      @actual_crc = actual_crc
+    end
+
+    # The message returned by this error.
+    def message
+      format(
+        "Entry '%<name>s' has a CRC-32 that does not match its data: " \
+        'expected 0x%<expected>08x, got 0x%<actual>08x.',
+        name: @entry.name, expected: @expected_crc, actual: @actual_crc
+      )
+    end
+  end
+
   class EntryNumberMismatchError < Error
     # Create a new EntryNumberMismatchError with the specified size and size in bytes.
     def initialize(size, size_in_bytes)
@@ -122,6 +151,29 @@ module Zip
       "Zip consistency problem: an impossibly high number of entries (#{@size}) " \
         'is declared in this file, compared to the size of the central directory ' \
         "(#{@size_in_bytes} bytes)."
+    end
+  end
+
+  # Error raised when an entry's header has been read in full, but describes
+  # an entry that rubyzip cannot read, such as one with an unsupported AES
+  # encryption strength.
+  class InvalidEntryError < Error
+    # The name of the entry that has caused this error.
+    attr_reader :entry_name
+
+    # The reason that the entry cannot be read.
+    attr_reader :reason
+
+    # Create a new InvalidEntryError with the specified entry name and reason.
+    def initialize(entry_name, reason)
+      super()
+      @entry_name = entry_name
+      @reason = reason
+    end
+
+    # The message returned by this error.
+    def message
+      "Entry '#{@entry_name}' cannot be read: #{@reason}."
     end
   end
 

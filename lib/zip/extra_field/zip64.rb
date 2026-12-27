@@ -37,21 +37,21 @@ module Zip
     # pass the values from the base entry (if applicable)
     # wider values are only present in the extra field for base values set to all FFs
     # returns the final values for the four attributes (from the base or zip64 extra record)
+    # A value that should be in the extra record, but is not, is returned as nil.
     def parse(original_size, compressed_size, relative_header_offset = nil, disk_start_number = nil)
-      @original_size = extract(8, 'Q<') if original_size == 0xFFFFFFFF
-      @compressed_size = extract(8, 'Q<') if compressed_size == 0xFFFFFFFF
-      if relative_header_offset && relative_header_offset == 0xFFFFFFFF
-        @relative_header_offset = extract(8, 'Q<')
+      original_size = @original_size = extract(8, 'Q<') if original_size == 0xFFFFFFFF
+      compressed_size = @compressed_size = extract(8, 'Q<') if compressed_size == 0xFFFFFFFF
+      if relative_header_offset == 0xFFFFFFFF
+        relative_header_offset = @relative_header_offset = extract(8, 'Q<')
       end
-      @disk_start_number = extract(4, 'V') if disk_start_number && disk_start_number == 0xFFFF
+      disk_start_number = @disk_start_number = extract(4, 'V') if disk_start_number == 0xFFFF
       @content = nil
-      [@original_size || original_size,
-       @compressed_size || compressed_size,
-       @relative_header_offset || relative_header_offset,
-       @disk_start_number || disk_start_number]
+      [original_size, compressed_size, relative_header_offset, disk_start_number]
     end
 
     def extract(size, format)
+      return if @content.nil? || @content.bytesize < size
+
       @content.slice!(0, size).unpack1(format)
     end
     private :extract
@@ -61,6 +61,14 @@ module Zip
     def suppress?
       !((@original_size && @original_size >= 0xFFFFFFFF) ||
         (@relative_header_offset && @relative_header_offset >= 0xFFFFFFFF))
+    end
+
+    # The Zip64 extra field is never skipped when writing: the entry's headers
+    # mark which sizes and offsets are held in it. Its values are rebuilt from
+    # the entry each time it is written (see `Entry#prep_local_zip64_extra`
+    # and `Entry#prep_cdir_zip64_extra`).
+    def valid?
+      true
     end
 
     def pack_for_local

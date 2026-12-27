@@ -130,6 +130,11 @@ class FileNonmutatingTest < Minitest::Test
 
     assert_equal(72, @zip_file.file.stat('file1').size?)
     assert_nil(@zip_file.file.stat('dir2/dir21').size?)
+
+    ::Zip::File.open('test/data/generated/5entry.zip') do |zf|
+      assert_nil(zf.file.size?('test/data/generated/empty.txt'))
+      assert_nil(zf.file.stat('test/data/generated/empty.txt').size?)
+    end
   end
 
   def test_file?
@@ -229,6 +234,14 @@ class FileNonmutatingTest < Minitest::Test
     assert_equal('directory', @zip_file.file.ftype('dir1/dir11/'))
   end
 
+  def test_ftype_symlink
+    ::Zip::File.open('test/data/path_traversal/tuzovakaoff/symlink.zip') do |zip_file|
+      assert_equal('link', zip_file.file.ftype('path'))
+      assert_equal('file', zip_file.file.ftype('path/file.txt'))
+      assert_equal(:symlink, zip_file.get_entry('path').ftype)
+    end
+  end
+
   def test_link
     assert_raises(NotImplementedError) do
       @zip_file.file.link('file1', 'someOtherString')
@@ -286,6 +299,24 @@ class FileNonmutatingTest < Minitest::Test
       assert_equal('/dir1/file12', zf.file.expand_path('file12'))
       assert_equal('/', zf.file.expand_path('..'))
       assert_equal('/dir2/dir21', zf.file.expand_path('../dir2/dir21'))
+      assert_equal('/dir1/file12', zf.file.expand_path('./file12'))
+      assert_equal('/dir1/dir11/file111', zf.file.expand_path('dir11/./file111'))
+      assert_equal('/dir1/file12', zf.file.expand_path('dir11/./../file12'))
+      assert_equal('/dir2/file21', zf.file.expand_path('dir11/../../dir2/dir21/../file21'))
+      assert_equal('/file1', zf.file.expand_path('../../file1'))
+      assert_equal('/dir1/dir11/', zf.file.expand_path('./dir11/'))
+    end
+  end
+
+  def test_read_with_dot_segments
+    ::Zip::File.open('test/data/zipWithDirs.zip') do |zf|
+      expected = zf.file.read('dir1/file12')
+      assert_equal(expected, zf.file.read('./dir1/file12'))
+      assert_equal(expected, zf.file.read('dir1/./file12'))
+      assert_equal(expected, zf.file.read('dir1/dir11/../file12'))
+      assert_equal(expected, zf.file.read('dir2/dir21/dir221/../../../dir1/file12'))
+      assert(zf.file.exist?('./file1'))
+      assert_equal(%w[dir11 file11 file12].sort, zf.dir.entries('./dir1').sort)
     end
   end
 
@@ -445,6 +476,28 @@ class FileNonmutatingTest < Minitest::Test
       end
       assert_equal(ref.size, index)
     end
+  end
+
+  def test_foreach_without_block
+    buffer = Zip::File.open_buffer(create: true) do |zf|
+      zf.get_output_stream('lines.txt') { |stream| stream.write("first|second\nthird\n") }
+    end
+
+    Zip::File.open_buffer(buffer) do |zf|
+      lines = zf.file.foreach('lines.txt')
+      assert_instance_of(Enumerator, lines)
+      assert_equal(["first|second\n", "third\n"], lines.to_a)
+
+      records = zf.file.foreach('lines.txt', '|')
+      assert_instance_of(Enumerator, records)
+      assert_equal(['first|', "second\nthird\n"], records.to_a)
+    end
+  end
+
+  def test_foreach_enumerator_validates_path_when_iterated
+    missing = @zip_file.file.foreach('noSuchEntry')
+    assert_instance_of(Enumerator, missing)
+    assert_raises(Errno::ENOENT) { missing.to_a }
   end
 
   def test_glob

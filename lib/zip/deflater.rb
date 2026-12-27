@@ -17,7 +17,7 @@ module Zip
       @size += val.bytesize
 
       # When JRuby#3962 is fixed, we can remove the flushing parameter here.
-      buffer = @zlib_deflater.deflate(data, Zip::ZLIB_FLUSHING_STRATEGY)
+      buffer = @zlib_deflater.deflate(val, Zip::ZLIB_FLUSHING_STRATEGY)
       return @output_stream if buffer.empty?
 
       @output_stream << @encrypter.encrypt(buffer)

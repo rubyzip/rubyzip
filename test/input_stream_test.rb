@@ -2,9 +2,13 @@
 
 require_relative 'test_helper'
 require_relative 'helpers/assert_entry'
+require_relative 'helpers/crafted_archives'
 
 class ZipInputStreamTest < Minitest::Test
   include AssertEntry
+  include CraftedArchives
+
+  DOS_DATE = 0x21 # 1980-01-01.
 
   class IOLike
     extend Forwardable
@@ -258,6 +262,20 @@ class ZipInputStreamTest < Minitest::Test
     end
   end
 
+  def test_eof_empty_deflated_entry
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry('empty.txt')
+    end
+
+    ::Zip::InputStream.open(buffer) do |zis|
+      entry = zis.get_next_entry
+      assert_equal(::Zip::COMPRESSION_METHOD_DEFLATE, entry.compression_method)
+      assert(zis.eof?)
+      assert_raises(EOFError) { zis.readline }
+      assert_nil(zis.gets(nil))
+    end
+  end
+
   # Remove the default value for InputStream#sysread(maxlen) for version 4
   # and remove this test.
   def test_sysread_with_no_maxlen_deflated
@@ -385,5 +403,102 @@ class ZipInputStreamTest < Minitest::Test
       zis.get_next_entry
       assert_equal(Encoding::BINARY, zis.readline.encoding)
     end
+  end
+
+  # Two empty extended timestamp records are written back as one, so the
+  # extra field is shorter once parsed than it is in the archive.
+  def test_get_next_entry_after_a_non_canonical_extra_field
+    extra = ['UT', 1, 0].pack('a2vC') * 2
+    data = [
+      local_header('a', extra.bytesize, 'hello'), extra, 'hello'.b,
+      local_header('b', 0, 'world'), 'world'.b
+    ].join
+
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      assert_equal('a', zis.get_next_entry.name)
+      assert_equal('hello', zis.read)
+      assert_equal('b', zis.get_next_entry.name)
+      assert_equal('world', zis.read)
+      assert_nil(zis.get_next_entry)
+    end
+  end
+
+  # Local headers nested inside the extra field of the first one, each of
+  # which has an extra field that runs to the end of the same block. Each
+  # extra field is written back as a single 5 byte UT record, which is
+  # exactly the distance from one header to the next.
+  def test_get_next_entry_does_not_read_local_headers_inside_an_extra_field
+    count = 20
+    unit = 39 # A 30 byte header, a 4 byte name and a 5 byte UT record.
+    tail = ['UT', 1, 0].pack('a2vC') * 4
+    tail_start = count * unit
+    block_end = tail_start + tail.bytesize
+
+    data = ''.b
+    count.times do |k|
+      extra_start = (k * unit) + 34
+      data << local_header(format('%04d', k), block_end - extra_start)
+      data << ['UT', tail_start - extra_start - 4, 0].pack('a2vC')
+    end
+    data << tail
+
+    names = []
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      while (entry = zis.get_next_entry)
+        names << entry.name
+      end
+    end
+
+    assert_equal(['0000'], names)
+  end
+
+  def test_read_does_not_inflate_past_the_compressed_size
+    data = deflated_chain(5, 'A'.b * 10_000)
+
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      zis.get_next_entry
+
+      assert_raises(::Zip::DecompressionError) { zis.read }
+    end
+  end
+
+  def test_read_does_not_read_stored_data_past_the_compressed_size
+    data = stored_chain(5, 'A'.b * 10_000)
+
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      zis.get_next_entry
+
+      assert_raises(::Zip::Error) { zis.read }
+    end
+  end
+
+  def test_read_stored_and_deflated_entries_to_the_end_of_their_data
+    stored = 'stored data'.b * 100
+    deflated = 'deflated data'.b * 100
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry('stored', '', nil, ::Zip::Entry::STORED)
+      zos << stored
+      zos.put_next_entry('deflated')
+      zos << deflated
+    end
+
+    ::Zip::InputStream.open(buffer) do |zis|
+      entry = zis.get_next_entry
+      assert_equal(stored, zis.read)
+      assert_equal(entry.next_header_offset, buffer.tell)
+
+      entry = zis.get_next_entry
+      assert_equal(deflated, zis.read)
+      assert_equal(entry.next_header_offset, buffer.tell)
+    end
+  end
+
+  private
+
+  # A local header for a stored entry, without its extra field or data.
+  def local_header(name, extra_length, data = ''.b)
+    "PK\x03\x04".b +
+      [20, 0, 0, 0, DOS_DATE, Zlib.crc32(data), data.bytesize, data.bytesize, name.bytesize, extra_length].pack('vvvvvVVVvv') +
+      name.b
   end
 end

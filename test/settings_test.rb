@@ -113,6 +113,22 @@ class ZipSettingsTest < Minitest::Test
     end
   end
 
+  def test_false_warn_invalid_extra_fields
+    Zip.warn_invalid_extra_fields = false
+    extra = ::Zip::ExtraField.new("UT\x01\x00\x01".b)
+
+    assert_silent { extra.warn_invalid_fields('test.txt') }
+  end
+
+  def test_true_warn_invalid_extra_fields
+    Zip.warn_invalid_extra_fields = true
+    extra = ::Zip::ExtraField.new("UT\x01\x00\x01".b)
+
+    assert_output('', /skipping invalid 'universaltime' extra field/) do
+      extra.warn_invalid_fields('test.txt')
+    end
+  end
+
   private
 
   def assert_contains(zip_file, entry_name, filename = entry_name)

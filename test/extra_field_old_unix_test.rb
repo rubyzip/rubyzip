@@ -131,4 +131,71 @@ class ZipExtraFieldOldUnixTest < Minitest::Test
     assert_equal(LOCAL_FULL, extra.to_local_bin.b)
     assert_equal(C_DIR, extra.to_c_dir_bin.b)
   end
+
+  def test_extra_field_skips_field_with_no_times
+    extra = Zip::ExtraField.new
+    extra.create(:oldunix)
+    assert_empty(extra.to_local_bin)
+    assert_empty(extra.to_c_dir_bin)
+  end
+
+  def test_valid
+    [LOCAL_FULL, LOCAL_TIMES, C_DIR, LOCAL_UID_ONLY].each do |bin|
+      assert_predicate(Zip::ExtraField::OldUnix.new(bin), :valid?)
+    end
+  end
+
+  def test_valid_headers_agree
+    ux = Zip::ExtraField::OldUnix.new(C_DIR)
+    ux.merge(LOCAL_FULL)
+    assert_predicate(ux, :valid?)
+  end
+
+  def test_valid_built_in_code
+    ux = Zip::ExtraField::OldUnix.new
+    ux.atime = ATIME
+    ux.mtime = MTIME
+    assert_predicate(ux, :valid?)
+
+    ux.uid = UID # A half-set owner is left out when packing.
+    assert_predicate(ux, :valid?)
+
+    ux.gid = GID
+    assert_predicate(ux, :valid?)
+  end
+
+  def test_invalid_truncated
+    refute_predicate(Zip::ExtraField::OldUnix.new("UX\x04\x00#{[ATIME].pack('V')}"), :valid?)
+    refute_predicate(Zip::ExtraField::OldUnix.new("UX\x00\x00"), :valid?)
+  end
+
+  def test_invalid_built_in_code_without_times
+    ux = Zip::ExtraField::OldUnix.new
+    refute_predicate(ux, :valid?)
+
+    ux.atime = ATIME
+    refute_predicate(ux, :valid?)
+  end
+
+  def test_invalid_headers_disagree_on_times
+    ux = Zip::ExtraField::OldUnix.new(C_DIR)
+    ux.merge("UX\x08\x00#{[ATIME, MTIME + 1].pack('VV')}".b)
+    refute_predicate(ux, :valid?)
+  end
+
+  def test_invalid_headers_disagree_on_owner
+    ux = Zip::ExtraField::OldUnix.new(LOCAL_FULL)
+    ux.merge("UX\x0c\x00#{TIMES}#{[UID + 1, GID].pack('vv')}".b)
+    refute_predicate(ux, :valid?)
+  end
+
+  def test_invalid_owner_out_of_range
+    ux = Zip::ExtraField::OldUnix.new(LOCAL_FULL)
+    ux.uid = 70_000
+    refute_predicate(ux, :valid?)
+
+    ux.uid = UID
+    ux.gid = -1
+    refute_predicate(ux, :valid?)
+  end
 end

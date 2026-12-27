@@ -80,12 +80,30 @@ class DirectoryTest < Minitest::Test
       assert(!block_called)
 
       entries = []
-      zf.dir.foreach('.') { |e| entries << e }
+      assert_nil(zf.dir.foreach('.') { |e| entries << e })
       assert_equal(%w[dir1 dir2 file1].sort, entries.sort)
 
       entries = []
       zf.dir.foreach('dir1') { |e| entries << e }
       assert_equal(%w[dir11 file11 file12], entries.sort)
+    end
+  end
+
+  def test_foreach_without_block
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      entries = zf.dir.foreach('dir2/dir21/')
+      assert_instance_of(Enumerator, entries)
+      assert_equal(['dir221'], entries.to_a)
+    end
+  end
+
+  def test_foreach_enumerator_validates_path_when_iterated
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      missing = zf.dir.foreach('noSuchDir')
+      assert_raises(Errno::ENOENT) { missing.to_a }
+
+      file = zf.dir.foreach('file1')
+      assert_raises(Errno::ENOTDIR) { file.to_a }
     end
   end
 

@@ -242,6 +242,102 @@ class ZipFileTest < Minitest::Test
     assert_equal(data, string_io.string)
   end
 
+  # Read every entry of a zip archive, both by streaming through its local
+  # headers and via its central directory, so that damage to either is caught.
+  def assert_zip_contents(expected, zip_data)
+    streamed = {}
+    ::Zip::InputStream.open(::StringIO.new(zip_data)) do |zis|
+      while (entry = zis.get_next_entry)
+        streamed[entry.name] = zis.read
+      end
+    end
+    assert_equal(expected, streamed)
+
+    from_cdir = {}
+    ::Zip::File.open_buffer(zip_data) do |zf|
+      zf.each { |entry| from_cdir[entry.name] = entry.get_input_stream(&:read) }
+    end
+    assert_equal(expected, from_cdir)
+  end
+
+  def zip64_sample_contents
+    contents = {}
+    ::Zip::File.open('test/data/zip64-sample.zip') do |zf|
+      zf.each { |entry| contents[entry.name] = entry.get_input_stream(&:read) }
+    end
+    contents
+  end
+
+  def test_open_buffer_with_string_add_entry
+    expected = zip64_sample_contents.merge('new.txt' => 'hi')
+    string = ::File.binread('test/data/zip64-sample.zip')
+
+    buffer = ::Zip::File.open_buffer(string) do |zf|
+      zf.get_output_stream('new.txt') { |os| os << 'hi' }
+    end
+
+    assert_zip_contents(expected, buffer.string)
+    assert_equal(buffer.string, string) # The string is updated in place.
+  end
+
+  def test_open_buffer_with_stringio_add_entry
+    expected = zip64_sample_contents.merge('new.txt' => 'hi')
+    string_io = ::StringIO.new(::File.binread('test/data/zip64-sample.zip'))
+
+    ::Zip::File.open_buffer(string_io) do |zf|
+      zf.get_output_stream('new.txt') { |os| os << 'hi' }
+    end
+
+    assert_zip_contents(expected, string_io.string)
+  end
+
+  def test_open_buffer_with_stringio_remove_entry
+    expected = zip64_sample_contents.except('word_file_test.rb')
+    data = ::File.binread('test/data/zip64-sample.zip')
+    string_io = ::StringIO.new(data.dup)
+
+    ::Zip::File.open_buffer(string_io) do |zf|
+      zf.remove('word_file_test.rb')
+    end
+
+    assert_zip_contents(expected, string_io.string)
+    assert_operator(string_io.string.bytesize, :<, data.bytesize)
+  end
+
+  def test_open_buffer_with_file_remove_entry
+    expected = zip64_sample_contents.except('word_file_test.rb')
+
+    Dir.mktmpdir do |tmp|
+      test_zip = ::File.join(tmp, 'test.zip')
+      FileUtils.cp 'test/data/zip64-sample.zip', test_zip
+
+      ::File.open(test_zip, 'r+b') do |file|
+        ::Zip::File.open_buffer(file) do |zf|
+          zf.remove('word_file_test.rb')
+        end
+      end
+
+      assert_zip_contents(expected, ::File.binread(test_zip))
+    end
+  end
+
+  def test_write_buffer_to_source_stringio
+    expected = zip64_sample_contents.merge('new.txt' => 'hi')
+    string_io = ::StringIO.new(::File.binread('test/data/zip64-sample.zip'))
+
+    zf = ::Zip::File.open_buffer(string_io)
+    zf.get_output_stream('new.txt') { |os| os << 'hi' }
+
+    assert_same(string_io, zf.write_buffer(string_io))
+    assert_zip_contents(expected, string_io.string)
+
+    # The Zip::File must still be usable after writing over its own source.
+    refute(zf.commit_required?)
+    expected.each do |name, content|
+      assert_equal(content, zf.read(name))
+    end
+  end
+
   def test_open_file_with_max_length_comment
     # Should not raise any errors.
     Zip::File.open('test/data/max_length_file_comment.zip') do |zf|
@@ -994,6 +1090,23 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  def test_empty_buffer
+    ['', ::StringIO.new].each do |buffer|
+      assert_raises(::Zip::Error) do
+        ::Zip::File.open_buffer(buffer)
+      end
+    end
+  end
+
+  def test_truncated_zip
+    zip_name = 'test/data/generated/truncated.zip'
+    ::File.binwrite(zip_name, ::File.binread('test/data/rubycode.zip')[0...-4])
+
+    assert_raises(::Zip::Error) do
+      ::Zip::File.open(zip_name)
+    end
+  end
+
   def test_odd_extra_field
     entry_count = 0
     File.open 'test/data/oddExtraField.zip', 'rb' do |zip_io|
@@ -1105,7 +1218,72 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  def test_commit_reuses_source_file_handle
+    Dir.mktmpdir do |tmp|
+      counts = [2, 50].map do |entry_count|
+        path = ::File.join(tmp, "entries_#{entry_count}.zip")
+        Zip::File.open(path, create: true) do |zf|
+          entry_count.times { |i| zf.get_output_stream("f#{i}.txt") { |f| f.write("data #{i}") } }
+        end
+
+        opens = count_file_opens(path) do
+          Zip::File.open(path) do |zf|
+            zf.get_output_stream('added.txt') { |f| f.write('new') }
+          end
+        end
+
+        Zip::File.open(path) do |zf|
+          assert_equal(entry_count + 1, zf.entries.size)
+          assert_equal('data 0', zf.read('f0.txt'))
+          assert_equal('new', zf.read('added.txt'))
+        end
+
+        opens
+      end
+
+      assert_equal(counts[0], counts[1])
+      assert_equal(3, counts[1])
+    end
+  end
+
+  def test_write_buffer_reuses_source_file_handle_and_preserves_stringio
+    Dir.mktmpdir do |tmp|
+      path = ::File.join(tmp, 'buf_src.zip')
+      Zip::File.open(path, create: true) do |zf|
+        20.times { |i| zf.get_output_stream("f#{i}.txt") { |f| f.write("val #{i}") } }
+      end
+
+      zf = Zip::File.new(path)
+      zf.get_output_stream('extra.txt') { |f| f.write('extra') }
+      buffer = nil
+      opens = count_file_opens(path) { buffer = zf.write_buffer }
+      assert_equal(1, opens)
+
+      source_io = StringIO.new(buffer.string)
+      zf_buf = Zip::File.open_buffer(source_io)
+      zf_buf.get_output_stream('second.txt') { |f| f.write('second') }
+      result = zf_buf.write_buffer(::StringIO.new)
+      refute(source_io.closed?)
+
+      Zip::File.open_buffer(result) do |zf|
+        assert_equal('val 19', zf.read('f19.txt'))
+        assert_equal('extra', zf.read('extra.txt'))
+        assert_equal('second', zf.read('second.txt'))
+      end
+    end
+  end
+
   private
+
+  def count_file_opens(target_path, &block)
+    opens = 0
+    orig_open = ::File.method(:open)
+    ::File.stub(:open, lambda { |*args, **kwargs, &blk|
+      opens += 1 if args.first == target_path
+      orig_open.call(*args, **kwargs, &blk)
+    }, &block)
+    opens
+  end
 
   def assert_contains(zip_file, entry_name, filename = entry_name)
     refute_nil(

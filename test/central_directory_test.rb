@@ -1,8 +1,16 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative 'helpers/crafted_archives'
 
 class ZipCentralDirectoryTest < Minitest::Test
+  include CraftedArchives
+
+  DOS_DATE = 0x21 # 1980-01-01.
+
+  # A data descriptor, at offset 1, in front of a local header at offset 17.
+  DATA_DESCRIPTOR_PREFIX = "\0".b + "PK\x07\x08".b + ("\0".b * 12)
+
   def teardown
     ::Zip.reset!
   end
@@ -43,6 +51,87 @@ class ZipCentralDirectoryTest < Minitest::Test
         cdir.read_from_stream(StringIO.new(f.read))
       end
     end
+  end
+
+  def test_read_truncated_eocd
+    data = ::File.binread('test/data/rubycode.zip') # It has no archive comment.
+
+    # Keep the EOCD signature, but cut off some or all of the rest of the record.
+    (1..18).each do |cut|
+      io = StringIO.new(data[0...-cut])
+
+      error = assert_raises(::Zip::Error) do
+        ::Zip::CentralDirectory.new.read_from_stream(io)
+      end
+      assert_equal('Zip end of central directory record is truncated', error.message)
+
+      assert_raises(::Zip::Error) do
+        ::Zip::CentralDirectory.new.count_entries(io)
+      end
+    end
+  end
+
+  def test_read_zip64_eocd_locator_pointing_elsewhere
+    # The archive comment is as long as it can be, so the Zip64 EOCD is not in
+    # the data read from the end of the file, and is found from the locator.
+    data = ::File.binread('test/data/zip64_max_length_file_comment.zip')
+    locator = data.rindex("PK\x06\x07".b)
+
+    [
+      locator - 55,       # Too close to the locator for a whole Zip64 EOCD.
+      locator + 1,        # After the locator.
+      data.bytesize,      # The end of the file.
+      0xFFFFFFFFFFFFFFFF, # Further than `seek` can go.
+      0                   # Not a Zip64 EOCD.
+    ].each do |offset|
+      data[locator + 8, 8] = [offset].pack('Q<')
+
+      assert_raises(::Zip::Error) do
+        ::Zip::CentralDirectory.new.read_from_stream(StringIO.new(data))
+      end
+    end
+  end
+
+  def test_read_truncated_zip64_eocd
+    data = ::File.binread('test/data/zip64-sample.zip')
+    locator = data.rindex("PK\x06\x07".b)
+
+    # A Zip64 EOCD signature at the end of the Zip64 EOCD is found first, but
+    # there is no room after it for the rest of the record.
+    data[locator - 4, 4] = "PK\x06\x06".b
+
+    error = assert_raises(::Zip::Error) do
+      ::Zip::CentralDirectory.new.read_from_stream(StringIO.new(data))
+    end
+    assert_equal('Zip64 end of central directory record is truncated', error.message)
+  end
+
+  def test_read_zip64_eocd_with_cdir_offset_too_big_to_seek_to
+    data = ::File.binread('test/data/zip64-sample.zip')
+    zip64_eocd = data.rindex("PK\x06\x06".b)
+    data[zip64_eocd + 48, 8] = [0xFFFFFFFFFFFFFFFF].pack('Q<')
+
+    zip_name = 'test/data/generated/zip64_cdir_offset.zip'
+    ::File.binwrite(zip_name, data)
+    ::File.open(zip_name, 'rb') do |f|
+      assert_raises(::Zip::Error) do
+        ::Zip::CentralDirectory.new.read_from_stream(f)
+      end
+    end
+
+    assert_raises(::Zip::Error) do
+      ::Zip::CentralDirectory.new.read_from_stream(StringIO.new(data))
+    end
+  end
+
+  def test_read_zip64_eocd_with_wrong_record_size
+    data = ::File.binread('test/data/zip64-sample.zip')
+    zip64_eocd = data.rindex("PK\x06\x06".b)
+    data[zip64_eocd + 4, 8] = [0xFFFFFFFFFFFFFFFF].pack('Q<')
+
+    cdir = ::Zip::CentralDirectory.new
+    cdir.read_from_stream(StringIO.new(data)) # Should not raise anything.
+    assert_equal(2, cdir.size)
   end
 
   def test_read_file_with_cdir_headers_in_payload
@@ -205,5 +294,166 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert(cdir3 != cdir4)
 
     assert(cdir3 != 'hello')
+  end
+
+  # A central Zip64 extra field that doesn't hold the relative header offset
+  # (because the offset fits in 32 bits) must not stop the local extra field
+  # from being read.
+  def test_read_local_extra_field_with_zip64_field_without_offset
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      [['a.txt', 1_000, 1_001], ['b.txt', 2_000, 2_001]].each do |name, uid, gid|
+        extra = ['Ux', 4, uid, gid].pack('a2vvv')
+        zos.put_next_entry(::Zip::Entry.new('test.zip', name, extra: extra))
+        zos << 'hello'
+      end
+    end
+
+    ::Zip::File.open_buffer(buffer) do |zip_file|
+      [['a.txt', 1_000, 1_001], ['b.txt', 2_000, 2_001]].each do |name, uid, gid|
+        entry = zip_file.get_entry(name)
+
+        assert_predicate(entry, :zip64?)
+        assert_nil(entry.extra[:zip64].relative_header_offset)
+        assert_equal(uid, entry.extra[:iunix].uid)
+        assert_equal(gid, entry.extra[:iunix].gid)
+      end
+    end
+  end
+
+  def test_read_entries_sharing_a_large_local_header_raises
+    data = archive_with_shared_local_header(64, unknown_extra_field(65_531))
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  def test_read_entries_sharing_an_empty_local_header_raises
+    data = archive_with_shared_local_header(64, ''.b)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  def test_read_entries_sharing_a_small_local_header_raises
+    data = archive_with_shared_local_header(2, unknown_extra_field(16))
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  # Entries that point at the same local entry would have its data inflated
+  # once for each of them, even though each declares an honest size.
+  def test_read_entries_sharing_local_data_raises
+    payload = 'A'.b * 1_000
+    local = local_header(0, payload) + payload
+    central = (0...10).map { |i| central_header(format('%05d', i), 0, payload) }.join
+    data = local + central + eocd(10, central.bytesize, local.bytesize)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  def test_read_entries_with_a_local_header_inside_local_data_raises
+    inner_payload = 'B'.b * 10
+    inner = local_header(0, inner_payload) + inner_payload
+    outer_payload = ('A'.b * 20) + inner + ('A'.b * 20)
+    outer = local_header(0, outer_payload) + outer_payload
+
+    central = central_header('one', 0, outer_payload) +
+              central_header('two', local_header(0).bytesize + 20, inner_payload)
+    data = outer + central + eocd(2, central.bytesize, outer.bytesize)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  # A data descriptor in front of a local header is skipped when an entry is
+  # read, so the header behind it must be checked when the archive is opened.
+  def test_read_entries_sharing_a_large_local_header_behind_a_data_descriptor_raises
+    data = archive_with_shared_local_header(64, unknown_extra_field(65_531), prefix: true)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  def test_read_entries_sharing_a_small_local_header_behind_a_data_descriptor_raises
+    data = archive_with_shared_local_header(2, unknown_extra_field(16), prefix: true)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  def test_read_entry_behind_a_data_descriptor
+    payload = 'hello'.b
+    extra = ['Ux', 4, 1_000, 1_001].pack('a2vvv')
+    local = DATA_DESCRIPTOR_PREFIX + local_header(extra.bytesize, payload) + extra + payload
+    central = central_header('a', 1, payload)
+    data = local + central + eocd(1, central.bytesize, local.bytesize)
+
+    ::Zip::File.open_buffer(::StringIO.new(data)) do |zip_file|
+      entry = zip_file.get_entry('a')
+
+      assert_equal(1_000, entry.extra[:iunix].uid)
+      assert_equal(1_001, entry.extra[:iunix].gid)
+      assert_equal(payload, entry.get_input_stream.read)
+    end
+  end
+
+  # Entries whose declared compressed sizes keep them apart, so that they
+  # pass the check when the archive is opened, must not then read on into
+  # the entries after them.
+  def test_read_deflated_entry_past_its_compressed_size_raises
+    data = deflated_chain(5, 'A'.b * 10_000)
+
+    ::Zip::File.open_buffer(::StringIO.new(data)) do |zip_file|
+      assert_raises(::Zip::DecompressionError) { zip_file.read('0000') }
+    end
+  end
+
+  def test_read_stored_entry_past_its_compressed_size_raises
+    data = stored_chain(5, 'A'.b * 10_000)
+
+    ::Zip::File.open_buffer(::StringIO.new(data)) do |zip_file|
+      assert_raises(::Zip::Error) { zip_file.read('0000') }
+    end
+  end
+
+  def test_read_entries_with_overlapping_local_headers_raises
+    # Local headers nested inside a single region, each of which has an
+    # extra field that runs to the end of that region.
+    region = "\0".b * 65_000
+    offsets = (0...(region.bytesize - 2048)).step(64).map do |offset|
+      extra_length = region.bytesize - offset - 31
+      region[offset, 31] = local_header(extra_length)
+      offset
+    end
+
+    central = offsets.each_with_index.map { |offset, i| central_header(format('%05d', i), offset) }.join
+    data = region + central + eocd(offsets.size, central.bytesize, region.bytesize)
+
+    assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
+  end
+
+  private
+
+  def unknown_extra_field(length)
+    "\x77\x77".b + [length].pack('v') + ("\0".b * length)
+  end
+
+  # A local header for a one-byte name, 'a', with optional stored data.
+  def local_header(extra_length, data = ''.b)
+    "PK\x03\x04".b +
+      [20, 0, 0, 0, DOS_DATE, Zlib.crc32(data), data.bytesize, data.bytesize, 1, extra_length].pack('vvvvvVVVvv') + 'a'.b
+  end
+
+  def central_header(name, offset, data = ''.b)
+    "PK\x01\x02".b +
+      [20, 20, 0, 0, 0, DOS_DATE, Zlib.crc32(data), data.bytesize, data.bytesize, name.bytesize,
+       0, 0, 0, 0, 0, offset].pack('vvvvvvVVVvvvvvVV') + name
+  end
+
+  def eocd(count, size, offset)
+    "PK\x05\x06".b + [0, 0, count, count, size, offset, 0].pack('vvvvVVv')
+  end
+
+  def archive_with_shared_local_header(count, extra, prefix: false)
+    local = local_header(extra.bytesize) + extra
+    local = DATA_DESCRIPTOR_PREFIX + local if prefix
+    offset = prefix ? 1 : 0
+    central = (0...count).map { |i| central_header(format('%05d', i), offset) }.join
+    local + central + eocd(count, central.bytesize, local.bytesize)
   end
 end

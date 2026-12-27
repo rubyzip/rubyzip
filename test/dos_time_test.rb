@@ -47,6 +47,17 @@ class DOSTimeTest < Minitest::Test
     assert(dos_time.absolute_time?)
   end
 
+  def test_from_time_keeps_the_utc_offset
+    [Time.utc(2022, 1, 1, 12, 0, 0), Time.new(2022, 1, 1, 12, 0, 0, '+09:30')].each do |time|
+      dos_time = Zip::DOSTime.from_time(time)
+
+      assert_equal(time.to_i, dos_time.to_i)
+      assert_equal(time.utc_offset, dos_time.utc_offset)
+      assert_equal(@dos_time.to_binary_dos_date, dos_time.to_binary_dos_date)
+      assert_equal(@dos_time.to_binary_dos_time, dos_time.to_binary_dos_time)
+    end
+  end
+
   def test_parse_binary_dos_format
     bin_dos_date = 0b101010000100001
     bin_dos_time = 0b110000000000000
@@ -98,19 +109,22 @@ class DOSTimeTest < Minitest::Test
 
   def test_comparison
     time = Time.new(2022, 1, 1, 12, 0, 0)
+    time1 = Time.new(2022, 1, 1, 12, 0, 1)
+    time2 = Time.new(2022, 1, 1, 12, 0, 2)
+
     assert_equal(0, @dos_time <=> time)
+    assert_equal(0, @dos_time <=> time1)
+    assert_equal(-1, @dos_time <=> time2)
+
+    assert(@dos_time == time)
+    assert(@dos_time == time1)
+    refute(@dos_time == time2)
   end
 
-  def test_jruby_cmp
-    return unless defined? JRUBY_VERSION && Gem::Version.new(JRUBY_VERSION) < '9.2.18.0'
-
-    time = Time.new(2022, 1, 1, 12, 0, 0)
-    assert(@dos_time == time)
-    assert(@dos_time <= time)
-    assert(@dos_time >= time)
-
-    time = Time.new(2022, 1, 1, 12, 1, 1)
-    assert(time > @dos_time)
-    assert(@dos_time < time)
+  def test_comparison_with_a_non_time
+    refute_nil(@dos_time)
+    refute(@dos_time == 'not a time')
+    refute(@dos_time == 42)
+    refute([@dos_time].include?(nil))
   end
 end

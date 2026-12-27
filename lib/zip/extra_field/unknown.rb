@@ -20,6 +20,12 @@ module Zip
       end
     end
 
+    # Unknown fields are kept as an opaque blob for each header, so there is
+    # nothing to check: they are always written back out as they were read.
+    def valid?
+      true
+    end
+
     def to_local_bin
       @local_bin
     end

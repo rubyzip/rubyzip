@@ -7,7 +7,7 @@ require_relative 'dirtyable'
 
 module Zip
   # Zip::Entry represents an entry in a Zip archive.
-  class Entry
+  class Entry # rubocop:disable Metrics/ClassLength
     include Dirtyable
 
     # Constant used to specify that the entry is stored (i.e., not compressed).
@@ -31,7 +31,7 @@ module Zip
     attr_accessor :crc, :external_file_attributes, :fstype, :gp_flags,
                   :internal_file_attributes, :local_header_offset # :nodoc:
 
-    attr_reader :extra, :compression_level, :filepath # :nodoc:
+    attr_reader :extra, :compression_level, :filepath, :zipfile # :nodoc:
 
     attr_writer :size # :nodoc:
 
@@ -317,13 +317,22 @@ module Zip
     # a later entry silently succeed by re-creating that path as a plain
     # directory would mask that. Bulk operations such as `extract_all`,
     # which have no such earlier-entry to skip past, opt into this.
+    #
+    # Raises the same errors as #get_input_stream if the entry's data cannot
+    # be read, and removes the partly written file before doing so.
     def extract(entry_path = @name, destination_directory: '.',
                 create_parent_directories: false, &block)
-      dest_dir = ::File.absolute_path(destination_directory || '.')
-      extract_path = ::File.absolute_path(::File.join(dest_dir, entry_path))
+      if @name.include?("\0")
+        warn "WARNING: skipped extracting '#{@name}' with a NULL byte in its name as unsafe."
+        return self
+      end
 
-      unless extract_path.start_with?(dest_dir + ::File::SEPARATOR) || dest_dir == ::File::SEPARATOR
-        warn "WARNING: skipped extracting '#{@name}' to '#{extract_path}' as unsafe."
+      extract_path = safe_extract_path(destination_directory, entry_path)
+
+      if extract_path.nil?
+        dest_dir = ::File.absolute_path(destination_directory || '.')
+        unsafe_path = ::File.absolute_path(::File.join(dest_dir, entry_path))
+        warn "WARNING: skipped extracting '#{@name}' to '#{unsafe_path}' as unsafe."
         return self
       end
 
@@ -337,11 +346,24 @@ module Zip
       self
     end
 
+    # Returns the absolute path that `entry_path` would be extracted to within
+    # `destination_directory`, or nil if that path would fall outside of it.
+    def safe_extract_path(destination_directory = '.', entry_path = @name) # :nodoc:
+      dest_dir = ::File.absolute_path(destination_directory || '.')
+      path = ::File.absolute_path(::File.join(dest_dir, entry_path))
+
+      path if path.start_with?(dest_dir + ::File::SEPARATOR) || dest_dir == ::File::SEPARATOR
+    end
+
     def to_s # :nodoc:
       @name
     end
 
     class << self
+      # Returns nil if there is no complete header to read, which is also how
+      # the end of the entries is found. A complete header that describes an
+      # entry that cannot be read raises `InvalidEntryError` instead, so that
+      # it, and the entries after it, are not silently skipped.
       def read_c_dir_entry(io) # :nodoc:
         path = if io.respond_to?(:path)
                  io.path
@@ -351,15 +373,18 @@ module Zip
         entry = new(path)
         entry.read_c_dir_entry(io)
         entry
+      rescue InvalidEntryError
+        raise
       rescue Error
         nil
       end
 
+      # See `read_c_dir_entry` for when this returns nil and when it raises.
       def read_local_entry(io) # :nodoc:
         entry = new(io)
         entry.read_local_entry(io)
         entry
-      rescue SplitArchiveError
+      rescue SplitArchiveError, InvalidEntryError
         raise
       rescue Error
         nil
@@ -422,7 +447,11 @@ module Zip
       read_extra_field(extra, local: true)
       parse_zip64_extra(true)
       parse_aes_extra
-      @local_header_size = calculate_local_header_size
+
+      # Use the lengths that were read, not those of the parsed extra field,
+      # which can be shorter once it is written back. Otherwise the next header
+      # could be looked for inside this one.
+      @local_header_size = LOCAL_ENTRY_STATIC_HEADER_LENGTH + @name_length + @extra_length
     end
 
     def pack_local_entry # :nodoc:
@@ -447,8 +476,9 @@ module Zip
       # its size. At this point we have to keep extra fields if they are present.
       if rewrite
         verify_local_header_size!
-      elsif suppress_extra_fields
-        @extra.suppress_fields!(suppress_extra_fields)
+      else
+        @extra.suppress_fields!(suppress_extra_fields) if suppress_extra_fields
+        @extra.warn_invalid_fields(@name)
       end
 
       @local_header_offset = io.tell
@@ -535,6 +565,12 @@ module Zip
       else
         @extra = ::Zip::ExtraField.new(buf, local: local)
       end
+
+      # Zip::File uses the central directory's AES record, but the entry's
+      # data is read using its local header's, so they must be the same.
+      return unless aes? && @extra[:aes].malformed?
+
+      raise InvalidEntryError.new(@name, 'AES extra field records do not match')
     end
 
     def read_c_dir_entry(io) # :nodoc:
@@ -628,29 +664,27 @@ module Zip
       ].pack('VCCvvvvvVVVvvvvvVV')
     end
 
+    # The Unix file type and permission bits of this entry, as they are, or
+    # will be, written to the central directory. Unlike
+    # `external_file_attributes`, this is up to date for entries that have
+    # been added or changed since the archive was opened.
+    def unix_mode # :nodoc:
+      ft = unix_file_type
+      return @external_file_attributes >> 16 if ft.nil?
+
+      (ft << 12) | ((@unix_perms || default_unix_perms) & 0o7777)
+    end
+
     def write_c_dir_entry(io, suppress_extra_fields: false) # :nodoc:
       prep_cdir_zip64_extra
 
-      case @fstype
-      when ::Zip::FSTYPE_UNIX
-        ft = case ftype
-             when :file
-               @unix_perms ||= 0o644
-               ::Zip::FILE_TYPE_FILE
-             when :directory
-               @unix_perms ||= 0o755
-               ::Zip::FILE_TYPE_DIR
-             when :symlink
-               @unix_perms ||= 0o755
-               ::Zip::FILE_TYPE_SYMLINK
-             end
-
-        unless ft.nil?
-          @external_file_attributes = ((ft << 12) | (@unix_perms & 0o7777)) << 16
-        end
+      if @fstype == ::Zip::FSTYPE_UNIX && !unix_file_type.nil?
+        @unix_perms ||= default_unix_perms
+        @external_file_attributes = unix_mode << 16
       end
 
       @extra.suppress_fields!(suppress_extra_fields) if suppress_extra_fields
+      @extra.warn_invalid_fields(@name)
       io << pack_c_dir_entry
 
       io << @name
@@ -673,6 +707,19 @@ module Zip
 
     # Returns an IO like object for the given ZipEntry.
     # Optional decrypter can be provided for an encrypted entry
+    #
+    # Unless `Zip.validate_entry_sizes` is `false`, reading from the stream
+    # raises EntrySizeError if the entry holds more data than its #size.
+    #
+    # The entry's data is never read past its #compressed_size. Reading raises
+    # DecompressionError if compressed data does not end within that size,
+    # or Error if stored data ends before its #size has been read.
+    #
+    # Once the entry has been read to the end, reading raises EntryCRCError if
+    # the data does not match the entry's #crc. Reading raises
+    # InvalidEntryError if the local header gives a different compression
+    # method from the central directory.
+    #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)
       if ftype == :directory
@@ -789,25 +836,38 @@ module Zip
         raise DestinationExistsError, dest_path
       end
 
-      ::File.open(dest_path, 'wb') do |os|
-        get_input_stream do |is|
-          bytes_written = 0
-          warned = false
-          while (buf = is.sysread(Decompressor::CHUNK_SIZE))
-            os << buf
-            bytes_written += buf.bytesize
-            next unless bytes_written > size && !warned
-
-            error = EntrySizeError.new(self)
-            raise error if Zip.validate_entry_sizes
-
-            warn "WARNING: #{error.message}"
-            warned = true
-          end
+      opened = false
+      begin
+        ::File.open(dest_path, 'wb') do |os|
+          opened = true
+          write_file_data(os)
         end
+      rescue StandardError
+        # Do not leave a partly written file behind if the data is bad. Only
+        # remove a file that we opened: one we could not open is left alone.
+        ::FileUtils.rm_f(dest_path) if opened
+        raise
       end
 
       set_extra_attributes_on_path(dest_path)
+    end
+
+    def write_file_data(os)
+      get_input_stream do |is|
+        bytes_written = 0
+        warned = false
+        while (buf = is.sysread(Decompressor::CHUNK_SIZE))
+          os << buf
+          bytes_written += buf.bytesize
+          next unless bytes_written > size && !warned
+
+          error = EntrySizeError.new(self)
+          raise error if Zip.validate_entry_sizes
+
+          warn "WARNING: #{error.message}"
+          warned = true
+        end
+      end
     end
 
     def create_directory(dest_path)
@@ -832,30 +892,49 @@ module Zip
 
     # apply missing data from the zip64 extra information field, if present
     # (required when file sizes exceed 2**32, but can be used for all files)
+    ZIP64_VALUE_NAMES = ['uncompressed size', 'compressed size', 'local header offset'].freeze
+    private_constant :ZIP64_VALUE_NAMES
+
     def parse_zip64_extra(for_local_header) # :nodoc:
       return unless zip64?
 
-      if for_local_header
-        @size, @compressed_size = @extra[:zip64].parse(@size, @compressed_size)
-      else
-        @size, @compressed_size, @local_header_offset = @extra[:zip64].parse(
-          @size, @compressed_size, @local_header_offset
+      values = [@size, @compressed_size]
+      values << @local_header_offset unless for_local_header
+      values = @extra[:zip64].parse(*values).first(values.size)
+
+      # The Zip64 field returns nil for any value it should hold but does not.
+      missing = values.index(nil)
+      unless missing.nil?
+        raise InvalidEntryError.new(
+          @name, "Zip64 extra field is missing the #{ZIP64_VALUE_NAMES[missing]}"
         )
       end
+
+      @size, @compressed_size = values
+      @local_header_offset = values[2] unless for_local_header
     end
 
     def parse_aes_extra # :nodoc:
       return unless aes?
 
-      if @extra[:aes].vendor_id != 'AE'
-        raise Error, "Unsupported encryption method #{@extra[:aes].vendor_id}"
+      aes = @extra[:aes]
+      if aes.vendor_id != 'AE'
+        raise InvalidEntryError.new(@name, "unsupported AES vendor ID #{aes.vendor_id}")
       end
 
-      unless ::Zip::AESEncryption::VERSIONS.include? @extra[:aes].vendor_version
-        raise Error, "Unsupported encryption style #{@extra[:aes].vendor_version}"
+      unless ::Zip::AESEncryption::VERSIONS.include?(aes.vendor_version)
+        raise InvalidEntryError.new(@name, "unsupported AES version #{aes.vendor_version}")
       end
 
-      @compression_method = @extra[:aes].compression_method if ftype != :directory
+      unless ::Zip::AESEncryption::STRENGTHS.include?(aes.encryption_strength)
+        raise InvalidEntryError.new(@name, "unsupported AES strength #{aes.encryption_strength}")
+      end
+
+      if aes.compression_method.nil?
+        raise InvalidEntryError.new(@name, 'AES extra field is missing its compression method')
+      end
+
+      @compression_method = aes.compression_method if ftype != :directory
     end
 
     # AES-encrypted entries always store `COMPRESSION_METHOD_AES` (99) on the
@@ -888,8 +967,11 @@ module Zip
 
     # rubocop:disable Style/GuardClause
     def prep_local_zip64_extra
-      return unless ::Zip.write_zip64_support
-      return if (!zip64? && @size && @size < 0xFFFFFFFF) || !file?
+      # Without Zip64 write support no Zip64 field is added, and one is never
+      # added to a directory or symlink. But one that is already there is
+      # always filled in, so that the header's markers have data.
+      return unless ::Zip.write_zip64_support || zip64?
+      return if !zip64? && (!file? || (@size && @size < 0xFFFFFFFF))
 
       # Might not know size here, so need ZIP64 just in case.
       # If we already have a ZIP64 extra (placeholder) then we must fill it in.
@@ -904,8 +986,30 @@ module Zip
       end
     end
 
+    def unix_file_type
+      case ftype
+      when :file then ::Zip::FILE_TYPE_FILE
+      when :directory then ::Zip::FILE_TYPE_DIR
+      when :symlink then ::Zip::FILE_TYPE_SYMLINK
+      end
+    end
+
+    def default_unix_perms
+      ftype == :file ? 0o644 : 0o755
+    end
+
     def prep_cdir_zip64_extra
-      return unless ::Zip.write_zip64_support
+      # Without Zip64 write support no Zip64 field is added, but one that is
+      # already there is filled in, so that the header's markers have data.
+      return unless ::Zip.write_zip64_support || zip64?
+
+      if zip64?
+        # The entry may have moved since its Zip64 field was read, so its
+        # offset is set again below only if it is still needed. Every entry
+        # is written to one disk, so a disk number is never needed.
+        @extra[:zip64].relative_header_offset = nil
+        @extra[:zip64].disk_start_number = nil
+      end
 
       if (@size && @size >= 0xFFFFFFFF) || @compressed_size >= 0xFFFFFFFF ||
          @local_header_offset >= 0xFFFFFFFF

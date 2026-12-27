@@ -336,6 +336,25 @@ class ZipEntryTest < Minitest::Test
     assert_nil(entry.ctime)
   end
 
+  def test_times_with_a_utc_offset_are_written_as_the_same_instant
+    times = [Time.utc(2022, 1, 1, 12, 0, 0), Time.new(2022, 1, 1, 12, 0, 0, '+09:30')]
+
+    times.each do |time|
+      buffer = ::Zip::OutputStream.write_buffer do |zos|
+        entry = ::Zip::Entry.new('', 'test.txt')
+        entry.mtime = time
+        entry.atime = time + 60
+        zos.put_next_entry(entry)
+        zos.write('test')
+      end
+
+      buffer.rewind
+      entry = ::Zip::InputStream.new(buffer).get_next_entry
+      assert_equal(time.to_i, entry.mtime.to_i)
+      assert_equal(time.to_i + 60, entry.atime.to_i)
+    end
+  end
+
   def test_ensure_entry_time_set_to_file_mtime
     entry = ::Zip::Entry.new
     entry.gather_fileinfo_from_srcpath('test/data/mimetype')

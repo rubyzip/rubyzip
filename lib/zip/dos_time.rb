@@ -69,7 +69,9 @@ module Zip
 
     # Create a DOSTime instance from a vanilla Time instance.
     def self.from_time(time)
-      local(time.year, time.month, time.day, time.hour, time.min, time.sec)
+      # Keep the UTC offset, so that this is still the same instant when the time is not local.
+      offset = time.utc_offset if time.respond_to?(:utc_offset)
+      new(time.year, time.month, time.day, time.hour, time.min, time.sec, offset)
     end
 
     def self.parse_binary_dos_format(bin_dos_date, bin_dos_time)
@@ -83,32 +85,6 @@ module Zip
       time = local(year, month, day, hour, minute, second)
       time.absolute_time = false
       time
-    end
-
-    if defined? JRUBY_VERSION && Gem::Version.new(JRUBY_VERSION) < '9.2.18.0'
-      module JRubyCMP # :nodoc:
-        def ==(other)
-          (self <=> other).zero?
-        end
-
-        def <(other)
-          (self <=> other).negative?
-        end
-
-        def <=(other)
-          (self <=> other) <= 0
-        end
-
-        def >(other)
-          (self <=> other).positive?
-        end
-
-        def >=(other)
-          (self <=> other) >= 0
-        end
-      end
-
-      include JRubyCMP
     end
   end
 end

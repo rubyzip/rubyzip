@@ -73,6 +73,14 @@ module Zip
 
     # Opens a zip archive. Pass create: true to create
     # a new archive if it doesn't exist already.
+    #
+    # Raises InvalidEntryError if the central directory holds an entry that
+    # cannot be read, such as one with an unsupported AES encryption strength,
+    # different AES extra fields in its local and central directory headers,
+    # or a Zip64 extra field that is missing a size or offset.
+    #
+    # Raises Error if two or more entries in the central directory share or
+    # overlap the same local header or data.
     def initialize(path_or_io, create: false, buffer: false,
                    restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
                    restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],
@@ -211,6 +219,9 @@ module Zip
     # Zip.allow_duplicate_entry_names is on and more than one entry shares
     # that name, the first matching entry is used. Pass the specific
     # Zip::Entry (e.g. from #find_entry) to target a particular duplicate.
+    #
+    # Unless Zip.validate_entry_sizes is false, reading from the stream raises
+    # EntrySizeError if the entry holds more data than its declared size.
     def get_input_stream(entry, &a_proc)
       target = entry.kind_of?(Entry) ? entry : get_entry(entry)
       target = target.first if target.kind_of?(Array)
@@ -260,7 +271,15 @@ module Zip
       @name
     end
 
-    # Returns a string containing the contents of the specified entry
+    # Returns a string containing the contents of the specified entry.
+    #
+    # Unless Zip.validate_entry_sizes is false, raises EntrySizeError if the
+    # entry holds more data than its declared size.
+    #
+    # Raises DecompressionError or Error if the entry's data does not fit
+    # within its declared compressed size, EntryCRCError if it does not match
+    # the entry's CRC-32, and InvalidEntryError if its local header gives a
+    # different compression method, as Entry#get_input_stream does.
     def read(entry)
       get_input_stream(entry, &:read)
     end
@@ -378,6 +397,7 @@ module Zip
       # Partition the entries into directories and non-directories, so that
       # directories are created first.
       dirs, others = entries.partition(&:directory?)
+      created_dirs = []
 
       (dirs + others).each do |entry|
         if entry.symlink?
@@ -386,8 +406,20 @@ module Zip
         end
 
         apply_restore_options(entry)
-        entry.extract(entry.name, destination_directory:     destination_directory,
-                                  create_parent_directories: true, &block)
+        if entry.directory?
+          extract_all_directory(entry, destination_directory, created_dirs, &block)
+        else
+          entry.extract(entry.name, destination_directory:     destination_directory,
+                                    create_parent_directories: true, &block)
+        end
+      end
+
+      # Children are processed before their parents (longer paths first).
+      created_dirs.sort_by { |_, path| -path.length }.each do |entry, path|
+        apply_restore_options(entry)
+        next if ::File.symlink?(path) || !::File.directory?(path)
+
+        entry.set_extra_attributes_on_path(path)
       end
 
       self
@@ -400,9 +432,11 @@ module Zip
 
       on_success_replace do |tmp_file|
         ::Zip::OutputStream.open(tmp_file, suppress_extra_fields: @suppress_extra_fields) do |zos|
-          @cdir.each do |e|
-            e.write_to_zip_output_stream(zos)
-            e.clean_up
+          zos.with_raw_source(@name) do
+            @cdir.each do |e|
+              e.write_to_zip_output_stream(zos)
+              e.clean_up
+            end
           end
           zos.comment = comment
         end
@@ -412,13 +446,16 @@ module Zip
     end
 
     # Write buffer write changes to buffer and return
+    #
+    # +io+ may be the IO-like object (such as a StringIO) that this archive
+    # was read from, as it is when ::open_buffer is used with a block. In that
+    # case its contents are replaced with the new archive, and this Zip::File
+    # is re-read from it.
     def write_buffer(io = ::StringIO.new)
       return io unless commit_required?
+      return overwrite_source(io) if source?(io)
 
-      ::Zip::OutputStream.write_buffer(io, suppress_extra_fields: @suppress_extra_fields) do |zos|
-        @cdir.each { |e| e.write_to_zip_output_stream(zos) }
-        zos.comment = comment
-      end
+      write_to_buffer(io)
     end
 
     # Closes the zip file committing any changes that has been made.
@@ -481,6 +518,22 @@ module Zip
       entry.restore_times       = @restore_times
     end
 
+    # Extracts a directory entry for `extract_all`. A directory's permissions
+    # and times are set after its contents are written, so a read-only
+    # directory can still be filled. Only directories that are created here,
+    # inside `destination_directory`, are recorded in `created_dirs` for that;
+    # anything that already exists (including symlinks) is left alone.
+    def extract_all_directory(entry, destination_directory, created_dirs, &block)
+      path = entry.safe_extract_path(destination_directory)
+      new_dir = !path.nil? && !::File.exist?(path) && !::File.symlink?(path)
+
+      entry.restore_permissions = false
+      entry.restore_times = false
+      entry.extract(entry.name, destination_directory: destination_directory, &block)
+
+      created_dirs << [entry, path] if new_dir && ::File.directory?(path)
+    end
+
     # Resolves +entry+ to an Array of the Zip::Entry objects it refers to:
     # exactly [entry] if it's already a Zip::Entry, otherwise every entry
     # matching that name (one, unless Zip.allow_duplicate_entry_names is on).
@@ -535,6 +588,9 @@ module Zip
         # This zip is probably a non-empty StringIO.
         @create = false
         @cdir.read_from_stream(path_or_io)
+      elsif buffer && !@create
+        # We have a buffer, but it's empty, and we've said we're NOT creating a new zip.
+        raise Error, 'Buffer has zero size. Did you mean to pass the create flag?'
       elsif !@create && ::File.empty?(@name)
         # A file exists, but it is empty, and we've said we're
         # NOT creating a new zip.
@@ -544,6 +600,42 @@ module Zip
         # everything is wrong.
         raise Error, "File #{@name} not found"
       end
+    end
+
+    # Is +io+ the String or IO-like object that this archive is read from? If
+    # so, writing to it directly would overwrite entry data before it is read.
+    def source?(io)
+      return true if io.equal?(@name)
+      return io.string.equal?(@name.string) if io.respond_to?(:string) && @name.respond_to?(:string)
+      return false if @name.respond_to?(:read) || !io.respond_to?(:path)
+
+      path = io.path
+      !path.nil? && ::File.identical?(path, @name)
+    end
+
+    def write_to_buffer(io)
+      ::Zip::OutputStream.write_buffer(io, suppress_extra_fields: @suppress_extra_fields) do |zos|
+        zos.with_raw_source(@name) do
+          @cdir.each { |e| e.write_to_zip_output_stream(zos) }
+        end
+        zos.comment = comment
+      end
+    end
+
+    # Build the new archive separately from its source, then copy it over
+    # the source, removing any of the old archive left beyond its end.
+    def overwrite_source(io)
+      buffer = write_to_buffer(::StringIO.new)
+
+      io.binmode if io.respond_to?(:binmode)
+      io.rewind
+      io.write(buffer.string)
+      io.truncate(io.pos) if io.respond_to?(:truncate)
+      io.flush if io.respond_to?(:flush)
+
+      # The entries now point at the old layout, so re-read them, as #commit does.
+      initialize_cdir(io, buffer: true)
+      io
     end
 
     def check_entry_exists(entry_name, continue_on_exists_proc, proc_name)

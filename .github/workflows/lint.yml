@@ -2,6 +2,9 @@ name: Linter
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -9,7 +12,7 @@ jobs:
       BUNDLE_WITHOUT: benchmark
     steps:
     - name: Checkout rubyzip code
-      uses: actions/checkout@v5
+      uses: actions/checkout@v6
 
     - name: Install and set up ruby
       uses: ruby/setup-ruby@v1

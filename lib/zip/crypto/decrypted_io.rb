@@ -15,7 +15,10 @@ module Zip
     end
 
     def read(maxlen = nil)
-      return (maxlen.nil? || maxlen.zero? ? '' : nil) if eof?
+      if eof?
+        finish!
+        return (maxlen.nil? || maxlen.zero? ? '' : nil)
+      end
 
       while maxlen.nil? || (@buffer.bytesize < maxlen)
         break if input_finished?
@@ -23,12 +26,28 @@ module Zip
         @buffer << produce_input
       end
 
-      if input_finished? && !@integrity_verified
-        @decrypter.check_integrity!(@io)
-        @integrity_verified = true
-      end
+      finish! if input_finished?
 
       @buffer.slice!(0...(maxlen || @buffer.bytesize))
+    end
+
+    # Consume any remaining encrypted data, without decrypting it for output,
+    # and then verify the integrity of the whole entry. This must be called
+    # once the consumer of this IO has decided that it has reached the end
+    # of the entry (e.g. a decompressor has seen the end of its stream),
+    # because that decision is based on data that is not covered by the
+    # integrity check.
+    #
+    # Note that, when streaming, data from earlier reads will already have
+    # been released before the integrity check is performed. Callers can
+    # only rely on the integrity of the data once the end of the entry has
+    # been reached without an error being raised.
+    def finish!
+      return if @integrity_verified
+
+      produce_input until input_finished?
+      @decrypter.check_integrity!(@io)
+      @integrity_verified = true
     end
 
     private
@@ -45,8 +64,11 @@ module Zip
       chunk_size = [@bytes_remaining, CHUNK_SIZE].min
       return '' unless chunk_size.positive?
 
+      data = @io.read(chunk_size)
+      raise Error, 'Truncated encrypted entry data' if data.nil? || data.bytesize < chunk_size
+
       @bytes_remaining -= chunk_size
-      @decrypter.decrypt(@io.read(chunk_size))
+      @decrypter.decrypt(data)
     end
   end
 end

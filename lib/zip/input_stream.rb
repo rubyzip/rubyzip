@@ -38,6 +38,10 @@ module Zip
   #     end
   #   end
   #
+  # Unless `Zip.validate_entry_sizes` is `false`, reading raises
+  # EntrySizeError if an entry holds more data than its declared size. This
+  # cannot be checked for entries that do not declare a size.
+  #
   # java.util.zip.ZipInputStream is the original inspiration for this
   # class.
   class InputStream
@@ -71,11 +75,25 @@ module Zip
     # the entry data. It is necessary to call this method on a newly created
     # InputStream before reading from the first entry in the archive.
     # Returns nil when there are no more entries.
+    #
+    # Raises InvalidEntryError if the next entry cannot be read, such as one
+    # with an unsupported AES encryption strength, a Zip64 extra field that is
+    # missing a size, or sizes that are inconsistent with its AES encryption.
+    # The stream cannot move past such an entry, so any entries after it cannot
+    # be read either.
+    #
+    # Once an entry has been read to the end, reading raises EntryCRCError if
+    # its data does not match its CRC-32, and keeps raising it until the next
+    # entry is opened. An entry whose local header leaves its CRC-32 to a data
+    # descriptor is not checked, because the CRC-32 is not yet known.
     def get_next_entry
       unless @current_entry.nil?
         raise StreamingError, @current_entry if @current_entry.incomplete?
 
         @archive_io.seek(@current_entry.next_header_offset, IO::SEEK_SET)
+
+        # This only describes the entry that we are moving on from.
+        @complete_entry = nil
       end
 
       open_entry
@@ -161,38 +179,64 @@ module Zip
         raise StreamingError, @current_entry
       end
 
+      check_compression_methods
+
       @decompressor = assemble_io
       flush
+      @bytes_produced = 0
+      @crc = ::Zlib.crc32
+      @crc_checked = false
+      @crc_error = nil
       @current_entry
+    end
+
+    # The central directory says how the entry is compressed. If the local
+    # header disagrees, the data could be read differently by other tools,
+    # so do not guess which of them is right.
+    def check_compression_methods # :nodoc:
+      return if @complete_entry.nil?
+      return if @complete_entry.compression_method == @current_entry.compression_method
+
+      raise InvalidEntryError.new(
+        @current_entry.name, 'local and central headers have different compression methods'
+      )
     end
 
     def assemble_io # :nodoc:
       io = if @current_entry.encrypted?
              raise Error, 'A password is required to decode this zip file.' if @decrypter.nil?
 
-             get_decrypted_io
+             @decrypted_io = get_decrypted_io
            else
-             @archive_io
+             @decrypted_io = nil
+             ::Zip::BoundedIo.new(@archive_io, entry_compressed_size)
            end
 
       get_decompressor(io)
+    end
+
+    # The size of the entry's data in the archive. Reading the data must not
+    # go past this, or it would run on into whatever follows the entry. Use
+    # the central directory's size, if we have it, as that is the one that
+    # Zip::File has checked against the other entries in the archive.
+    def entry_compressed_size # :nodoc:
+      (@complete_entry || @current_entry).compressed_size
     end
 
     def get_decrypted_io # :nodoc:
       header = @archive_io.read(@decrypter.header_bytesize)
       @decrypter.reset!(header)
 
-      compressed_size =
-        if @current_entry.incomplete? && @current_entry.crc == 0 &&
-           @current_entry.compressed_size == 0 && @complete_entry
-          @complete_entry.compressed_size
-        else
-          @current_entry.compressed_size
-        end
-
+      # The compressed size includes the encryption header that has just been
+      # read and, for AES, the authentication code after the data.
+      compressed_size = entry_compressed_size - @decrypter.header_bytesize
       if @decrypter.kind_of?(::Zip::AESDecrypter)
-        compressed_size -= @decrypter.header_bytesize
         compressed_size -= ::Zip::AESEncryption::AUTHENTICATION_CODE_LENGTH
+        check_aes_sizes(compressed_size)
+      elsif compressed_size.negative?
+        raise InvalidEntryError.new(
+          @current_entry.name, 'compressed size is too small for encrypted data'
+        )
       end
 
       ::Zip::DecryptedIo.new(@archive_io, @decrypter, compressed_size)
@@ -200,14 +244,6 @@ module Zip
 
     def get_decompressor(io) # :nodoc:
       return ::Zip::NullDecompressor if @current_entry.nil?
-
-      decompressed_size =
-        if @current_entry.incomplete? && @current_entry.crc == 0 &&
-           @current_entry.size == 0 && @complete_entry
-          @complete_entry.size
-        else
-          @current_entry.size
-        end
 
       decompressor_class = ::Zip::Decompressor.find_by_compression_method(
         @current_entry.compression_method
@@ -219,12 +255,120 @@ module Zip
       decompressor_class.new(io, decompressed_size)
     end
 
+    # The central directory's size, if we have it, as for the compressed size.
+    def decompressed_size # :nodoc:
+      (@complete_entry || @current_entry).size
+    end
+
     def produce_input(maxlen = CHUNK_SIZE) # :nodoc:
-      @decompressor.read(maxlen)
+      output = @decompressor.read(limit_to_entry_size(maxlen))
+      check_entry_size(output)
+      @crc = ::Zlib.crc32(output, @crc) unless output.nil?
+      verify_entry_integrity
+      verify_entry_crc
+      output
     end
 
     def input_finished? # :nodoc:
+      verify_entry_integrity
+      verify_entry_crc
       @decompressor.eof?
+    end
+
+    private
+
+    # Never ask for more than one byte beyond the declared size of the entry.
+    # That is enough to detect an entry that is larger than it claims to be,
+    # without having to hold all of it in memory first.
+    def limit_to_entry_size(maxlen)
+      limit = entry_size_limit
+      return maxlen if limit.nil?
+
+      [maxlen, limit - @bytes_produced + 1].compact.min
+    end
+
+    # As in `Entry#extract`, make sure that we never return more data than the
+    # entry declares, so that callers can trust `Entry#size`.
+    def check_entry_size(output)
+      limit = entry_size_limit
+      return if output.nil? || limit.nil?
+
+      @bytes_produced += output.bytesize
+      return if @bytes_produced <= limit
+
+      error = EntrySizeError.new(@complete_entry || @current_entry)
+      raise error
+    end
+
+    # The size the caller can see: the central directory's, if we have it.
+    # Returns `nil` if there is nothing to check against, which includes
+    # streamed entries that do not declare a size in their local header.
+    def entry_size_limit
+      return unless Zip.validate_entry_sizes
+      return @complete_entry.size if @complete_entry
+      return if @current_entry.nil?
+      return if @current_entry.incomplete? && @current_entry.size.zero?
+
+      @current_entry.size
+    end
+
+    # The sizes in the entry headers are not covered by the AES
+    # authentication code, so make sure that they are consistent with each
+    # other before trusting them.
+    def check_aes_sizes(payload_size)
+      if payload_size.negative?
+        raise InvalidEntryError.new(
+          @current_entry.name, 'compressed size is too small for AES encrypted data'
+        )
+      end
+      return unless @current_entry.compression_method == ::Zip::COMPRESSION_METHOD_STORE
+
+      # Stored data is the same size as its encrypted form.
+      return if payload_size == decompressed_size
+
+      raise InvalidEntryError.new(
+        @current_entry.name, 'stored AES encrypted data does not match its uncompressed size'
+      )
+    end
+
+    # The decompressor decides when it has reached the end of an entry, based
+    # on data that is not covered by any integrity check, so once it has
+    # finished, make sure that all of the encrypted data has been consumed
+    # and verified.
+    def verify_entry_integrity
+      @decrypted_io.finish! if @decrypted_io && @decompressor.eof?
+    end
+
+    # Once all of an entry's data has been read, check it against the CRC-32
+    # in the central directory, if we have it, or in the local header.
+    #
+    # Keep raising the same error for as long as this entry is being read, so
+    # that a caller who rescues it and reads on is never told that the entry
+    # has simply ended.
+    def verify_entry_crc
+      raise @crc_error unless @crc_error.nil?
+      return if @crc_checked || @current_entry.nil? || !@decompressor.eof?
+
+      @crc_checked = true
+      return unless entry_crc_known?
+
+      entry = @complete_entry || @current_entry
+      return if @crc == entry.crc
+
+      @crc_error = EntryCRCError.new(entry, entry.crc, @crc)
+      raise @crc_error
+    end
+
+    # A streamed entry with a data descriptor might only have its CRC-32 in
+    # the descriptor after its data, which has not been read, so it is only
+    # checked if its local header records one. AES entries are checked by
+    # their authentication code, and AE-2 entries store a CRC-32 of 0 instead
+    # of a real one, so only check an AES entry's CRC-32 if it has one.
+    def entry_crc_known?
+      return false if @complete_entry.nil? && @current_entry.incomplete? && @current_entry.crc.zero?
+
+      entry = @complete_entry || @current_entry
+      !(entry.aes? && entry.crc.zero?)
     end
   end
 end

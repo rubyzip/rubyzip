@@ -162,6 +162,20 @@ class ZipOutputStreamTest < Minitest::Test
     end
   end
 
+  def test_put_next_entry_skips_invalid_extra_fields
+    assert_output('', /\AWARNING: skipping invalid 'universaltime' [^\n]*'bad_ut.txt'\.\n\z/) do
+      write_entry_with_invalid_extra_field
+    end
+    assert_invalid_extra_field_skipped
+  end
+
+  def test_put_next_entry_skips_invalid_extra_fields_silently
+    Zip.warn_invalid_extra_fields = false
+
+    assert_silent { write_entry_with_invalid_extra_field }
+    assert_invalid_extra_field_skipped
+  end
+
   def test_put_next_entry_raises_on_duplicate_name
     Zip::OutputStream.open(TEST_ZIP.zip_name) do |zos|
       zos.put_next_entry('dup.txt')
@@ -470,6 +484,71 @@ class ZipOutputStreamTest < Minitest::Test
     end
   end
 
+  def test_write_nil_and_non_strings
+    [::Zip::Entry::DEFLATED, ::Zip::Entry::STORED].each do |method|
+      buffer = ::Zip::OutputStream.write_buffer do |zos|
+        zos.put_next_entry('test.txt', nil, nil, method)
+        assert_equal(4, zos.write('one '))
+        assert_equal(0, zos.write(nil))
+        assert_equal(2, zos.write(42))
+        zos << nil << :' two'
+      end
+
+      ::Zip::File.open_buffer(buffer) do |zf|
+        assert_equal('one 42 two', zf.read('test.txt'))
+      end
+    end
+  end
+
+  def test_copy_raw_entry_reads_replaced_archive_at_same_path
+    Dir.mktmpdir do |tmp|
+      src = ::File.join(tmp, 'src.zip')
+      out = ::File.join(tmp, 'out.zip')
+
+      ::Zip::OutputStream.open(out) do |zos|
+        ::Zip::File.open(src, create: true) do |zf|
+          zf.get_output_stream('first.txt') { |f| f.write('first payload') }
+        end
+        ::Zip::File.open(src) { |zf| zos.copy_raw_entry(zf.find_entry('first.txt')) }
+
+        ::File.delete(src)
+        ::Zip::File.open(src, create: true) do |zf|
+          zf.get_output_stream('second.txt') { |f| f.write('second payload') }
+        end
+        ::Zip::File.open(src) { |zf| zos.copy_raw_entry(zf.find_entry('second.txt')) }
+      end
+
+      ::Zip::File.open(out) do |zf|
+        assert_equal('first payload', zf.read('first.txt'))
+        assert_equal('second payload', zf.read('second.txt'))
+      end
+    end
+  end
+
+  def test_with_raw_source_closes_handle_on_exception
+    Dir.mktmpdir do |tmp|
+      src = ::File.join(tmp, 'src.zip')
+      out = ::File.join(tmp, 'out.zip')
+      ::Zip::File.open(src, create: true) do |zf|
+        zf.get_output_stream('a.txt') { |f| f.write('hello') }
+      end
+
+      opened_io = nil
+      assert_raises(RuntimeError) do
+        ::Zip::OutputStream.open(out) do |zos|
+          zos.with_raw_source(src) do
+            ::Zip::File.open(src) { |zf| zos.copy_raw_entry(zf.find_entry('a.txt')) }
+            opened_io = zos.instance_variable_get(:@raw_source_io)
+            refute(opened_io.closed?)
+            raise 'boom'
+          end
+        end
+      end
+
+      assert(opened_io.closed?)
+    end
+  end
+
   def assert_i_o_error_in_closed_stream
     assert_raises(IOError) do
       zos = ::Zip::OutputStream.new('test/data/generated/test_putOnClosedStream.zip')
@@ -482,6 +561,33 @@ class ZipOutputStreamTest < Minitest::Test
     TEST_ZIP.entry_names.each do |entry_name|
       zos.put_next_entry(entry_name)
       File.open(entry_name, 'rb') { |f| zos.write(f.read) }
+    end
+  end
+
+  # The UT field claims an mtime, but doesn't have one, so it is invalid.
+  def write_entry_with_invalid_extra_field
+    extra = "UT\x01\x00\x01Ux\x04\x00\xE8\x03\xE8\x03".b
+    entry = ::Zip::Entry.new(TEST_ZIP.zip_name, 'bad_ut.txt', extra: extra)
+
+    ::Zip::OutputStream.open(TEST_ZIP.zip_name) do |zos|
+      zos.put_next_entry(entry)
+      zos << 'hello'
+    end
+  end
+
+  def assert_invalid_extra_field_skipped
+    ::Zip::File.open(TEST_ZIP.zip_name) do |zf|
+      entry = zf.get_entry('bad_ut.txt')
+      refute(entry.extra.member?(:universaltime))
+      assert(entry.extra.member?(:iunix))
+      assert_equal('hello', zf.read(entry))
+    end
+
+    ::Zip::InputStream.open(TEST_ZIP.zip_name) do |zis|
+      entry = zis.get_next_entry
+      refute(entry.extra.member?(:universaltime))
+      assert_equal(1_000, entry.extra[:iunix].uid)
+      assert_equal('hello', zis.read)
     end
   end
 end

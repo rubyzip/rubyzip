@@ -27,7 +27,7 @@ module Zip
 
       def unix_mode_cmp(filename, mode)
         e = find_entry(filename)
-        e.fstype == FSTYPE_UNIX && (e.external_file_attributes >> 16).anybits?(mode)
+        e.fstype == FSTYPE_UNIX && e.unix_mode.anybits?(mode)
       rescue Errno::ENOENT
         false
       end
@@ -102,11 +102,11 @@ module Zip
         @mapped_zip.get_entry(filename).size
       end
 
-      # Returns nil for not found and nil for directories.
+      # Returns nil for not found, empty files and directories.
       # We disable the cop here for compatibility with `::File.size?`.
       def size?(filename)
         entry = @mapped_zip.find_entry(filename)
-        entry.nil? || entry.directory? ? nil : entry.size # rubocop:disable Style/ReturnNilInPredicateMethodDefinition
+        entry.nil? || entry.directory? ? nil : entry.size.nonzero? # rubocop:disable Style/ReturnNilInPredicateMethodDefinition
       end
 
       def chown(owner, group, *filenames)
@@ -196,7 +196,17 @@ module Zip
       end
 
       def ftype(filename)
-        @mapped_zip.get_entry(filename).directory? ? 'directory' : 'file'
+        entry = @mapped_zip.get_entry(filename)
+
+        if entry.file?
+          'file'
+        elsif entry.directory?
+          'directory'
+        elsif entry.symlink?
+          'link'
+        else
+          raise StandardError, 'Unknown file type'
+        end
       end
 
       def readlink(_filename)
@@ -236,6 +246,8 @@ module Zip
       end
 
       def foreach(filename, sep = $INPUT_RECORD_SEPARATOR, &a_proc)
+        return enum_for(:foreach, filename, sep) unless block_given?
+
         self.open(filename) { |is| is.each_line(sep, &a_proc) }
       end
 

@@ -14,8 +14,14 @@ module Zip
         maxlen = decompressed_size - @read_so_far
       end
 
-      @read_so_far += maxlen
-      input_stream.read(maxlen)
+      data = input_stream.read(maxlen)
+
+      # The input is limited to the entry's compressed size, so stored data
+      # that ends before its uncompressed size has been reached is truncated.
+      raise Error, 'Truncated stored entry data' if data.nil? || data.bytesize < maxlen
+
+      @read_so_far += data.bytesize
+      data
     end
 
     def eof?

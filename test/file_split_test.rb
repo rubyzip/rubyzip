@@ -62,6 +62,23 @@ class ZipFileSplitTest < Minitest::Test
     end
   end
 
+  def test_split_with_partial_name_and_special_characters_in_zip_name
+    Dir.mktmpdir do |dir|
+      ['archive.zip', 'report (1).zip', 'a+b.zip', 'x[y.zip'].each do |name|
+        zip_name = File.join(dir, name)
+        FileUtils.cp(TEST_ZIP.zip_name, zip_name)
+
+        ::Zip::File.split(zip_name, segment_size: 65_536, partial_zip_file_name: 'part')
+
+        parts = Dir.children(dir).sort
+        assert_equal('part.zip.001', parts.first, name)
+        assert(parts.all? { |part| part.start_with?('part.zip.') }, name)
+
+        FileUtils.rm(parts.map { |part| File.join(dir, part) })
+      end
+    end
+  end
+
   def test_raise_error_on_open_split_zip
     ::Zip::File.split(TEST_ZIP.zip_name, segment_size: 65_536, delete_original: false)
 

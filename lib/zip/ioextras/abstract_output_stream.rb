@@ -33,9 +33,9 @@ module Zip
       def putc(an_object)
         self << case an_object
                 when Integer
-                  an_object.chr
+                  (an_object & 0xff).chr
                 when String
-                  an_object
+                  an_object[0, 1]
                 else
                   raise TypeError, 'putc: Only Integer and String supported'
                 end

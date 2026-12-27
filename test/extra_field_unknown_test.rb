@@ -31,6 +31,14 @@ class ZipExtraFieldUnknownTest < Minitest::Test
     assert_empty(extra.to_c_dir_bin)
   end
 
+  def test_valid
+    extra = ::Zip::ExtraField::Unknown.new
+    assert_predicate(extra, :valid?)
+
+    extra.merge('foo', local: true)
+    assert_predicate(extra, :valid?)
+  end
+
   def test_equality
     extra1 = ::Zip::ExtraField::Unknown.new
     extra2 = ::Zip::ExtraField::Unknown.new

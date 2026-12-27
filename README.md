@@ -5,7 +5,7 @@
 [![Linter](https://github.com/rubyzip/rubyzip/actions/workflows/lint.yml/badge.svg)](https://github.com/rubyzip/rubyzip/actions/workflows/lint.yml)
 [![Ruby Style Guide](https://img.shields.io/badge/code_style-rubocop-brightgreen.svg)](https://github.com/rubocop/rubocop)
 [![Maintainability](https://qlty.sh/gh/rubyzip/projects/rubyzip/maintainability.svg)](https://qlty.sh/gh/rubyzip/projects/rubyzip)
-[![Coverage Status](https://img.shields.io/coveralls/rubyzip/rubyzip.svg)](https://coveralls.io/r/rubyzip/rubyzip?branch=master)
+[![Coverage Status](https://coveralls.io/repos/github/rubyzip/rubyzip/badge.svg?branch=main)](https://coveralls.io/github/rubyzip/rubyzip?branch=main)
 
 Rubyzip is a ruby library for reading and writing zip files.
 
@@ -13,7 +13,7 @@ Rubyzip is a ruby library for reading and writing zip files.
 
 ### Reporting security issues with this library
 
-If you think you have found a security issue with this library, please don't submit a public issue or PR. Email me directly at hainesr@gmail.com with as much information as you can provide - steps for replication are particularly helpful if you can - and we'll get it sorted ASAP. Thank you.
+If you think you have found a security issue with this library, please don't submit a public issue or PR. Please see [our security policy](https://github.com/rubyzip/rubyzip/security/policy) (or SECURITY.md in this repository) for details on how to report privately and responsibly. Thank you.
 
 ### Updating to version 3.0
 
@@ -95,6 +95,39 @@ end
 ```
 
 You can generate a Zip archive in memory using `Zip::OutputStream.write_buffer`.
+
+### Creating a reproducible Zip file
+
+To make the archive bytes independent of file modification times and directory
+enumeration order, sort the input paths and give every entry the same timestamp.
+For example, this writes regular files without compression and with normalized
+Unix permissions:
+
+```ruby
+require 'pathname'
+require 'zip'
+
+root = Pathname('input')
+paths = Dir.glob(root.join('**', '*').to_s).select { |path| File.file?(path) }.sort
+fixed_time = Time.utc(1980, 1, 1)
+
+Zip::OutputStream.open('archive.zip', suppress_extra_fields: true) do |zip|
+  paths.each do |path|
+    name = Pathname(path).relative_path_from(root).to_s.tr(File::SEPARATOR, '/')
+    entry = Zip::Entry.new(nil, name, time: fixed_time,
+                           compression_method: Zip::Entry::STORED)
+    entry.fstype = Zip::FSTYPE_UNIX
+    entry.unix_perms = 0o644
+    zip.put_next_entry(entry)
+    zip.write(File.binread(path))
+  end
+end
+```
+
+This example intentionally stores entries without compression. If you use
+Deflate instead, identical output also depends on the compressor implementation
+and version. Reproducibility further requires the same file contents and entry
+names; normalize any other metadata your workflow preserves.
 
 ### Suppressing extra fields
 
@@ -418,6 +451,14 @@ Some zip files might have an invalid date format, which will raise a warning. Yo
 Zip.warn_invalid_date = false
 ```
 
+### Extra Field Validation
+
+When writing a zip file, rubyzip checks that each extra field it knows about is complete and self-consistent before writing it to an entry's local and central directory headers. Any extra field that fails this check, for example a timestamp field that claims a modification time it does not have, is left out of both headers, and a warning is raised. You can hide this warning with the following setting:
+
+```ruby
+Zip.warn_invalid_extra_fields = false
+```
+
 ### Validating Declared Number of Entries
 
 When reading a zip file it is potentially dangerous to trust what it tells you about how many entries it contains. A malformed zip file could claim a high number of entries in an attempt to waste internal resources, or crash the processing application.
@@ -432,7 +473,7 @@ It is likely that the default behaviour for this check will be changed to raise 
 
 ### Entry Size Validation
 
-By default (in rubyzip >= 2.0), rubyzip's `extract` method checks that an entry's reported uncompressed size is not (significantly) smaller than its actual size. This is to help you protect your application against [zip bombs](https://en.wikipedia.org/wiki/Zip_bomb). Before `extract`ing an entry, you should check that its size is in the range you expect. For example, if your application supports processing up to 100 files at once, each up to 10MiB, your zip extraction code might look like:
+By default (in rubyzip >= 2.0), rubyzip checks that an entry's reported uncompressed size is not smaller than its actual size, and raises `Zip::EntrySizeError` if it is. This applies when `extract`ing an entry, and when reading one with `Zip::File#read`, `Zip::Entry#get_input_stream` or `Zip::InputStream`. This is to help you protect your application against [zip bombs](https://en.wikipedia.org/wiki/Zip_bomb). Before `extract`ing or reading an entry, you should check that its size is in the range you expect. For example, if your application supports processing up to 100 files at once, each up to 10MiB, your zip extraction code might look like:
 
 ```ruby
 MAX_FILE_SIZE = 10 * 1024**2 # 10MiB
@@ -453,7 +494,11 @@ If you need to extract zip files that report incorrect uncompressed sizes and yo
 Zip.validate_entry_sizes = false
 ```
 
-Note that if you use the lower level `Zip::InputStream` interface, `rubyzip` does *not* check the entry `size`s. In this case, the caller is responsible for making sure it does not read more data than expected from the input stream.
+Note that if you use the lower level `Zip::InputStream` interface directly, some entries might not declare a `size` at all, in which case it is reported as zero and `rubyzip` *cannot* check it. In this case, the caller is responsible for making sure it does not read more data than expected from the input stream, for example by passing a maximum length to `read`.
+
+Data is inflated in chunks, so slightly more than the reported size might be held in memory before the error is raised. With the default `Zip.inflater_chunk_size` of 4096 bytes this is at most about 4MiB; raising `Zip.inflater_chunk_size` raises this limit in proportion.
+
+rubyzip also checks the data of each entry against its CRC-32 once the entry has been read to the end, and raises `Zip::EntryCRCError` if they do not match. When reading with `Zip::File`, the sizes, compression method and CRC-32 in the central directory are used, and an entry whose local header gives a different compression method raises `Zip::InvalidEntryError`. If `extract` fails for any of these reasons, the partly written file is removed.
 
 ### Compression level
 
@@ -482,6 +527,8 @@ Since version 3.0, Zip64 support is enabled for writing by default. To disable i
 ```ruby
 Zip.write_zip64_support = false
 ```
+
+With Zip64 write support disabled, rubyzip will not add Zip64 extra fields to entries, but an entry that already has one, read from an existing archive, keeps it.
 
 Prior to version 3.0, Zip64 support is disabled for writing by default.
 

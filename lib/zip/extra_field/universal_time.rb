@@ -10,11 +10,17 @@ module Zip
     CTIME_MASK = 0b100
     MTIME_MASK = 0b001
 
+    TIME_MASK = MTIME_MASK | ATIME_MASK | CTIME_MASK
+
     def initialize(binstr = nil)
       @ctime = nil
       @mtime = nil
       @atime = nil
       @flag  = 0
+
+      # The flags from the first record parsed, to check other headers.
+      @parsed_flag = nil
+      @malformed = false
 
       merge(binstr) unless binstr.nil?
     end
@@ -36,24 +42,43 @@ module Zip
       @mtime = time
     end
 
+    # Both headers are parsed in the same way: the flags, then each flagged
+    # timestamp in order, for as long as the data lasts. A central directory
+    # header only carries the modification time, so the other times may be
+    # missing even though they are flagged.
     def merge(binstr)
       return if binstr.empty?
 
       size, content = initial_parse(binstr)
-      return if !size || size <= 0
+      if !size || size <= 0 || content.empty?
+        @malformed = true
+        return
+      end
 
-      @flag, *times = content.unpack('Cl<l<l<')
+      # Any missing timestamps unpack as nil.
+      flag, *times = content.unpack('Cl<l<l<')
+      merge_flag(flag)
 
-      # Parse the timestamps, in order, based on which flags are set.
-      return if times[0].nil?
+      # Consume each flagged timestamp even when another header already
+      # supplied its value, so the remaining fields stay aligned.
+      mtime = times.shift unless flag & MTIME_MASK == 0
+      atime = times.shift unless flag & ATIME_MASK == 0
+      ctime = times.shift unless flag & CTIME_MASK == 0
 
-      @mtime ||= ::Zip::DOSTime.at(times.shift) unless @flag & MTIME_MASK == 0
-      return if times[0].nil?
+      @mtime = merge_time(@mtime, mtime)
+      @atime = merge_time(@atime, atime)
+      @ctime = merge_time(@ctime, ctime)
+      @flag = flag
+    end
 
-      @atime ||= ::Zip::DOSTime.at(times.shift) unless @flag & ATIME_MASK == 0
-      return if times[0].nil?
+    # A field is valid if it holds everything needed to write both the local
+    # and central directory headers, and whatever was parsed is consistent.
+    # The access and creation times are only in the local header, so they
+    # are not needed, but the modification time is if the flags claim one.
+    def valid?
+      return false if @malformed
 
-      @ctime ||= ::Zip::DOSTime.at(times.shift) unless @flag & CTIME_MASK == 0
+      @flag & MTIME_MASK == 0 || !@mtime.nil?
     end
 
     def ==(other)
@@ -63,17 +88,50 @@ module Zip
     end
 
     def pack_for_local
-      s = [@flag].pack('C')
-      s << [@mtime.to_i].pack('l<') unless @flag & MTIME_MASK == 0
-      s << [@atime.to_i].pack('l<') unless @flag & ATIME_MASK == 0
-      s << [@ctime.to_i].pack('l<') unless @flag & CTIME_MASK == 0
+      flag = present_flag
+      s = [flag].pack('C')
+      s << [@mtime.to_i].pack('l<') unless flag & MTIME_MASK == 0
+      s << [@atime.to_i].pack('l<') unless flag & ATIME_MASK == 0
+      s << [@ctime.to_i].pack('l<') unless flag & CTIME_MASK == 0
       s
     end
 
     def pack_for_c_dir
-      s = [@flag].pack('C')
-      s << [@mtime.to_i].pack('l<') unless @flag & MTIME_MASK == 0
+      flag = present_flag
+      s = [flag].pack('C')
+      s << [@mtime.to_i].pack('l<') unless flag & MTIME_MASK == 0
       s
+    end
+
+    private
+
+    # The flags in both headers should describe the local header, but some
+    # archivers only flag the times present in the central directory header.
+    # The central directory header is parsed first, so its flags may be a
+    # subset of the local header's, but must not claim any more times.
+    def merge_flag(flag)
+      if @parsed_flag.nil?
+        @parsed_flag = flag
+      elsif @parsed_flag & TIME_MASK & ~flag != 0
+        @malformed = true
+      end
+    end
+
+    # Keep the first value seen for a timestamp. Compare whole seconds, as
+    # DOSTime#== only compares to two seconds.
+    def merge_time(current, seconds)
+      return current if seconds.nil?
+      return ::Zip::DOSTime.at(seconds) if current.nil?
+
+      @malformed = true if current.to_i != seconds
+      current
+    end
+
+    # The flags that describe the timestamps that are actually present.
+    def present_flag
+      (@mtime.nil? ? 0 : MTIME_MASK) |
+        (@atime.nil? ? 0 : ATIME_MASK) |
+        (@ctime.nil? ? 0 : CTIME_MASK)
     end
   end
 end

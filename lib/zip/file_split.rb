@@ -12,10 +12,9 @@ module Zip
 
     def get_partial_zip_file_name(zip_file_name, partial_zip_file_name)
       unless partial_zip_file_name.nil?
-        partial_zip_file_name = zip_file_name.sub(
-          /#{::File.basename(zip_file_name)}\z/,
-          partial_zip_file_name + ::File.extname(zip_file_name)
-        )
+        basename = ::File.basename(zip_file_name)
+        new_name = "#{partial_zip_file_name}#{::File.extname(zip_file_name)}"
+        partial_zip_file_name = zip_file_name.sub(/#{Regexp.escape(basename)}\z/) { new_name }
       end
       partial_zip_file_name ||= zip_file_name
       partial_zip_file_name

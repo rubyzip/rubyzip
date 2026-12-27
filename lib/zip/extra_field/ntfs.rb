@@ -9,11 +9,16 @@ module Zip
 
     WINDOWS_TICK = 10_000_000.0
     SEC_TO_UNIX_EPOCH = 11_644_473_600
+    TAG1_SIZE = 24
 
     def initialize(binstr = nil)
       @ctime = nil
       @mtime = nil
       @atime = nil
+
+      # The raw times from the first Tag1 parsed, to check other headers.
+      @ntfs_times = nil
+      @malformed = false
       binstr && merge(binstr)
     end
 
@@ -31,10 +36,24 @@ module Zip
       tag1 = tags[1]
       return unless tag1
 
-      ntfs_mtime, ntfs_atime, ntfs_ctime = tag1.unpack('Q<Q<Q<')
+      @malformed = true if tag1.bytesize < TAG1_SIZE
+
+      ntfs_times = tag1.unpack('Q<Q<Q<')
+      @ntfs_times = merge_value(@ntfs_times, ntfs_times)
+
+      ntfs_mtime, ntfs_atime, ntfs_ctime = ntfs_times
       ntfs_mtime && @mtime ||= from_ntfs_time(ntfs_mtime)
       ntfs_atime && @atime ||= from_ntfs_time(ntfs_atime)
       ntfs_ctime && @ctime ||= from_ntfs_time(ntfs_ctime)
+    end
+
+    # A field is valid if it has all three timestamps, so that a complete
+    # Tag1 can be written to both headers, and whatever was parsed is
+    # consistent.
+    def valid?
+      return false if @malformed
+
+      !(@mtime.nil? || @atime.nil? || @ctime.nil?)
     end
 
     def ==(other)
