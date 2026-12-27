@@ -81,6 +81,10 @@ module Zip
     # missing a size, or sizes that are inconsistent with its AES encryption.
     # The stream cannot move past such an entry, so any entries after it cannot
     # be read either.
+    #
+    # Once an entry has been read to the end, reading raises EntryCRCError if
+    # its data does not match its CRC-32. The CRC-32 of an entry whose local
+    # header leaves it to a data descriptor is not known, so is not checked.
     def get_next_entry
       unless @current_entry.nil?
         raise StreamingError, @current_entry if @current_entry.incomplete?
@@ -174,10 +178,26 @@ module Zip
         raise StreamingError, @current_entry
       end
 
+      check_compression_methods
+
       @decompressor = assemble_io
       flush
       @bytes_produced = 0
+      @crc = ::Zlib.crc32
+      @crc_checked = false
       @current_entry
+    end
+
+    # The central directory says how the entry is compressed. If the local
+    # header disagrees, the data could be read differently by other tools,
+    # so do not guess which of them is right.
+    def check_compression_methods # :nodoc:
+      return if @complete_entry.nil?
+      return if @complete_entry.compression_method == @current_entry.compression_method
+
+      raise InvalidEntryError.new(
+        @current_entry.name, 'local and central headers have different compression methods'
+      )
     end
 
     def assemble_io # :nodoc:
@@ -233,24 +253,23 @@ module Zip
       decompressor_class.new(io, decompressed_size)
     end
 
+    # The central directory's size, if we have it, as for the compressed size.
     def decompressed_size # :nodoc:
-      if @current_entry.incomplete? && @current_entry.crc == 0 &&
-         @current_entry.size == 0 && @complete_entry
-        @complete_entry.size
-      else
-        @current_entry.size
-      end
+      (@complete_entry || @current_entry).size
     end
 
     def produce_input(maxlen = CHUNK_SIZE) # :nodoc:
       output = @decompressor.read(limit_to_entry_size(maxlen))
       check_entry_size(output)
+      @crc = ::Zlib.crc32(output, @crc) unless output.nil?
       verify_entry_integrity
+      verify_entry_crc
       output
     end
 
     def input_finished? # :nodoc:
       verify_entry_integrity
+      verify_entry_crc
       @decompressor.eof?
     end
 
@@ -316,6 +335,29 @@ module Zip
     # and verified.
     def verify_entry_integrity
       @decrypted_io.finish! if @decrypted_io && @decompressor.eof?
+    end
+
+    # Once all of an entry's data has been read, check it against the CRC-32
+    # in the central directory, if we have it, or in the local header.
+    def verify_entry_crc
+      return if @crc_checked || @current_entry.nil? || !@decompressor.eof?
+
+      @crc_checked = true
+      return unless entry_crc_known?
+
+      expected = (@complete_entry || @current_entry).crc
+      raise EntryCRCError, @complete_entry || @current_entry unless @crc == expected
+    end
+
+    # A streamed entry may only have its CRC-32 in a data descriptor after its
+    # data, which has not been read. AES entries are checked by their
+    # authentication code, and AE-2 entries store a CRC-32 of 0 instead of a
+    # real one, so only check an AES entry's CRC-32 if it has one.
+    def entry_crc_known?
+      return false if @complete_entry.nil? && @current_entry.incomplete?
+
+      entry = @complete_entry || @current_entry
+      !(entry.aes? && entry.crc.zero?)
     end
   end
 end

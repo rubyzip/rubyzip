@@ -309,6 +309,9 @@ module Zip
     # a later entry silently succeed by re-creating that path as a plain
     # directory would mask that. Bulk operations such as `extract_all`,
     # which have no such earlier-entry to skip past, opt into this.
+    #
+    # Raises the same errors as #get_input_stream if the entry's data cannot
+    # be read, and removes the partly written file before doing so.
     def extract(entry_path = @name, destination_directory: '.',
                 create_parent_directories: false, &block)
       if @name.include?("\0")
@@ -704,6 +707,11 @@ module Zip
     # DecompressionError if compressed data does not end within that size,
     # or Error if stored data ends before its #size has been read.
     #
+    # Once the entry has been read to the end, reading raises EntryCRCError if
+    # the data does not match the entry's #crc. Reading raises
+    # InvalidEntryError if the local header gives a different compression
+    # method from the central directory.
+    #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)
       if ftype == :directory
@@ -820,25 +828,38 @@ module Zip
         raise DestinationExistsError, dest_path
       end
 
-      ::File.open(dest_path, 'wb') do |os|
-        get_input_stream do |is|
-          bytes_written = 0
-          warned = false
-          while (buf = is.sysread(Decompressor::CHUNK_SIZE))
-            os << buf
-            bytes_written += buf.bytesize
-            next unless bytes_written > size && !warned
-
-            error = EntrySizeError.new(self)
-            raise error if Zip.validate_entry_sizes
-
-            warn "WARNING: #{error.message}"
-            warned = true
-          end
+      opened = false
+      begin
+        ::File.open(dest_path, 'wb') do |os|
+          opened = true
+          write_file_data(os)
         end
+      rescue StandardError
+        # Do not leave a partly written file behind if the data is bad. Only
+        # remove a file that we opened: one we could not open is left alone.
+        ::FileUtils.rm_f(dest_path) if opened
+        raise
       end
 
       set_extra_attributes_on_path(dest_path)
+    end
+
+    def write_file_data(os)
+      get_input_stream do |is|
+        bytes_written = 0
+        warned = false
+        while (buf = is.sysread(Decompressor::CHUNK_SIZE))
+          os << buf
+          bytes_written += buf.bytesize
+          next unless bytes_written > size && !warned
+
+          error = EntrySizeError.new(self)
+          raise error if Zip.validate_entry_sizes
+
+          warn "WARNING: #{error.message}"
+          warned = true
+        end
+      end
     end
 
     def create_directory(dest_path)

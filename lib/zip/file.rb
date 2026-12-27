@@ -277,7 +277,9 @@ module Zip
     # entry holds more data than its declared size.
     #
     # Raises DecompressionError or Error if the entry's data does not fit
-    # within its declared compressed size, as Entry#get_input_stream does.
+    # within its declared compressed size, EntryCRCError if it does not match
+    # the entry's CRC-32, and InvalidEntryError if its local header gives a
+    # different compression method, as Entry#get_input_stream does.
     def read(entry)
       get_input_stream(entry, &:read)
     end

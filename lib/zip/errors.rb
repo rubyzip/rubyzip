@@ -109,6 +109,23 @@ module Zip
     end
   end
 
+  # Error raised if the data read from an entry does not match its CRC-32.
+  class EntryCRCError < Error
+    # The entry that has caused this error.
+    attr_reader :entry
+
+    # Create a new EntryCRCError with the specified entry.
+    def initialize(entry)
+      super()
+      @entry = entry
+    end
+
+    # The message returned by this error.
+    def message
+      "Entry '#{@entry.name}' has a CRC-32 that does not match its data."
+    end
+  end
+
   class EntryNumberMismatchError < Error
     # Create a new EntryNumberMismatchError with the specified size and size in bytes.
     def initialize(size, size_in_bytes)

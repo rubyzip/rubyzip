@@ -131,7 +131,8 @@ class ReadEntrySizeTest < Minitest::Test
 
     size = (2**64) - 1
     deflated = Zlib::Deflate.new(nil, -Zlib::MAX_WBITS).deflate('hello', Zlib::FINISH)
-    buf = zip64_zip(deflated, Zip::Entry::DEFLATED, local_size: size, central_size: size)
+    buf = zip64_zip(deflated, Zip::Entry::DEFLATED, local_size: size, central_size: size,
+                                                    crc: Zlib.crc32('hello'))
     Zip::File.open_buffer(StringIO.new(buf)) do |zf|
       assert_equal size, zf.find_entry(ENTRY_NAME).size
       assert_equal 'hello', zf.read(ENTRY_NAME)
@@ -188,12 +189,12 @@ class ReadEntrySizeTest < Minitest::Test
   end
 
   # Hand-build a single entry archive with its sizes in zip64 extra fields.
-  def zip64_zip(data, method, local_size:, central_size:)
+  def zip64_zip(data, method, local_size:, central_size:, crc: 0)
     data = data.b
     local_extra, central_extra = [local_size, central_size].map do |size|
       [1, 16, size, data.bytesize].pack('vvQ<Q<')
     end
-    common = [0, method, 0, 33, 0, 0xFFFFFFFF, 0xFFFFFFFF, ENTRY_NAME.bytesize, 20]
+    common = [0, method, 0, 33, crc, 0xFFFFFFFF, 0xFFFFFFFF, ENTRY_NAME.bytesize, 20]
 
     local = ["PK\x03\x04", 45, *common].pack('a4vvvvvVVVvv') + ENTRY_NAME + local_extra + data
     cdir = ["PK\x01\x02", 45, 45, *common, 0, 0, 0, 0, 0].pack('a4vvvvvvVVVvvvvvVV') +

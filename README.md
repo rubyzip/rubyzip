@@ -498,6 +498,8 @@ Note that if you use the lower level `Zip::InputStream` interface directly, some
 
 Data is inflated in chunks, so slightly more than the reported size might be held in memory before the error is raised. With the default `Zip.inflater_chunk_size` of 4096 bytes this is at most about 4MiB; raising `Zip.inflater_chunk_size` raises this limit in proportion.
 
+rubyzip also checks the data of each entry against its CRC-32 once the entry has been read to the end, and raises `Zip::EntryCRCError` if they do not match. When reading with `Zip::File`, the sizes, compression method and CRC-32 in the central directory are used, and an entry whose local header gives a different compression method raises `Zip::InvalidEntryError`. If `extract` fails for any of these reasons, the partly written file is removed.
+
 ### Compression level
 
 When adding entries to a zip archive you can set the compression level to trade-off compressed size against compression speed. By default this is set to the same as the underlying Zlib library's default (`Zlib::DEFAULT_COMPRESSION`), which is somewhere in the middle.
