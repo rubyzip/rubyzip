@@ -436,7 +436,11 @@ module Zip
       read_extra_field(extra, local: true)
       parse_zip64_extra(true)
       parse_aes_extra
-      @local_header_size = calculate_local_header_size
+
+      # Use the lengths that were read, not those of the parsed extra field,
+      # which can be shorter once it is written back. Otherwise the next header
+      # could be looked for inside this one.
+      @local_header_size = LOCAL_ENTRY_STATIC_HEADER_LENGTH + @name_length + @extra_length
     end
 
     def pack_local_entry # :nodoc:
