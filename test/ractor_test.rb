@@ -34,6 +34,11 @@ class RactorTest < Minitest::Test
     # Before 3.4, a Ractor cannot call `require`, which rubyzip uses to load
     # openssl, and the standard library has more parts that it cannot use.
     skip 'Ractors need Ruby 3.4 or later.' if RUBY_VERSION < '3.4'
+    # On Windows before 4.1, garbage collection in a Ractor can wait forever for
+    # the threads of another: https://bugs.ruby-lang.org/issues/21537
+    return unless ::Zip::RUNNING_ON_WINDOWS && RUBY_VERSION < '4.1'
+
+    skip 'Ractors can hang on Windows before Ruby 4.1.'
   end
 
   def test_file_read
