@@ -254,7 +254,7 @@ class ZipOutputStreamTest < Minitest::Test
       zos << stored_text << stored_text2
     end
 
-    assert(File.read(TEST_ZIP.zip_name)[stored_text])
+    assert(File.read(TEST_ZIP.zip_name, mode: 'rb')[stored_text])
     ::Zip::File.open(TEST_ZIP.zip_name) do |zf|
       assert_equal(stored_text + stored_text2, zf.read(entry_name))
     end
