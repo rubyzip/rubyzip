@@ -98,8 +98,6 @@ module Zip
     def rewind
       return if @current_entry.nil?
 
-      @lineno = 0
-      @pos    = 0
       @archive_io.seek(@current_entry.local_header_offset, IO::SEEK_SET)
       open_entry
     end
@@ -176,6 +174,8 @@ module Zip
 
       @decompressor = assemble_io
       flush
+      @lineno         = 0
+      @pos            = 0
       @bytes_produced = 0
       @current_entry
     end

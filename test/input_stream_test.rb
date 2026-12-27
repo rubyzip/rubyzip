@@ -196,6 +196,30 @@ class ZipInputStreamTest < Minitest::Test
     end
   end
 
+  def test_get_next_entry_resets_pos_and_lineno
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry('first.txt')
+      zos.write("one\ntwo\n")
+      zos.put_next_entry('second.txt')
+      zos.write("three\nfour\n")
+    end
+
+    ::Zip::InputStream.open(buffer) do |zis|
+      zis.get_next_entry
+      zis.readlines
+      assert_equal(8, zis.pos)
+      assert_equal(2, zis.lineno)
+
+      zis.get_next_entry
+      assert_equal(0, zis.pos)
+      assert_equal(0, zis.lineno)
+
+      assert_equal("three\n", zis.gets)
+      assert_equal(6, zis.pos)
+      assert_equal(1, zis.lineno)
+    end
+  end
+
   def test_rewind
     ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
       e = zis.get_next_entry
