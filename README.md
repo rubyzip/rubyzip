@@ -5,7 +5,7 @@
 [![Linter](https://github.com/rubyzip/rubyzip/actions/workflows/lint.yml/badge.svg)](https://github.com/rubyzip/rubyzip/actions/workflows/lint.yml)
 [![Ruby Style Guide](https://img.shields.io/badge/code_style-rubocop-brightgreen.svg)](https://github.com/rubocop/rubocop)
 [![Maintainability](https://qlty.sh/gh/rubyzip/projects/rubyzip/maintainability.svg)](https://qlty.sh/gh/rubyzip/projects/rubyzip)
-[![Coverage Status](https://img.shields.io/coveralls/rubyzip/rubyzip.svg)](https://coveralls.io/r/rubyzip/rubyzip?branch=master)
+[![Coverage Status](https://coveralls.io/repos/github/rubyzip/rubyzip/badge.svg?branch=main)](https://coveralls.io/github/rubyzip/rubyzip?branch=main)
 
 Rubyzip is a ruby library for reading and writing zip files.
 
