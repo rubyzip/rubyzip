@@ -266,8 +266,8 @@ class RactorTest < Minitest::Test
   private
 
   # Run the block in a new Ractor, and return its result. Before Ruby 4.0, a
-  # Ractor stops Coverage from counting lines in the rest of the process, so
-  # run it in a process of its own.
+  # Ractor can stop Coverage from counting lines in the rest of the process,
+  # so run it in a process of its own.
   def in_ractor(...)
     return run_ractor(...) unless RUBY_VERSION < '4.0'
 
@@ -277,25 +277,28 @@ class RactorTest < Minitest::Test
   # Run the block in a forked process, and return its result, or raise its
   # error.
   def in_fork
-    reader, writer = IO.pipe(binmode: true)
-    pid = fork do
-      result = begin
-        [yield, nil]
-      rescue StandardError => e
-        [nil, e]
+    data = IO.pipe(binmode: true) do |reader, writer|
+      pid = fork do
+        result = begin
+          [yield, nil]
+        rescue StandardError, ScriptError => e
+          [nil, e]
+        end
+        writer.write(Marshal.dump(result))
+        writer.close
+        exit!(true) # Without the `at_exit` blocks of the test suite.
       end
-      writer.write(Marshal.dump(result))
       writer.close
-      exit!(true) # Without the `at_exit` blocks of the test suite.
+      reader.read
+    ensure
+      Process.wait(pid) if pid
     end
-    writer.close
-    result, error = Marshal.load(reader.read)
+    raise 'The forked process failed, see its error above.' if data.empty?
+
+    result, error = Marshal.load(data)
     raise error if error
 
     result
-  ensure
-    reader.close
-    Process.wait(pid)
   end
 
   # Run the block in a new Ractor, and return its result. Raise the error
