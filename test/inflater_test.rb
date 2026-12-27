@@ -12,6 +12,9 @@ class InflaterTest < Minitest::Test
   MAX_DEFLATE_RATIO = 1032
   READ_LENGTH = 16_384
 
+  # A raw deflate stream of "second content\n", from DuplicateEntryNames.zip.
+  LOOKAHEAD_STREAM = '2b4e4dcecf4b51001225a979255c00'
+
   def setup
     super
     @file = File.new('test/data/file1.txt.deflatedData', 'rb')
@@ -64,6 +67,21 @@ class InflaterTest < Minitest::Test
     refute(inflater.eof?)
     assert_equal('abc', inflater.read(3))
     assert(inflater.eof?)
+  end
+
+  # Some zlib implementations (JRuby's, for one) only report that this stream
+  # has finished once they can look ahead past its last byte.
+  def test_stream_that_ends_exactly_at_the_end_of_input
+    inflater = Zip::Inflater.new(StringIO.new([LOOKAHEAD_STREAM].pack('H*')))
+
+    assert_equal("second content\n", inflater.read)
+    assert(inflater.eof?)
+  end
+
+  def test_truncated_stream_raises
+    inflater = Zip::Inflater.new(StringIO.new([LOOKAHEAD_STREAM].pack('H*')[0...-1]))
+
+    assert_raises(Zip::DecompressionError) { inflater.read }
   end
 
   private
