@@ -83,8 +83,9 @@ module Zip
     # be read either.
     #
     # Once an entry has been read to the end, reading raises EntryCRCError if
-    # its data does not match its CRC-32. The CRC-32 of an entry whose local
-    # header leaves it to a data descriptor is not known, so is not checked.
+    # its data does not match its CRC-32, and keeps raising it until the next
+    # entry is opened. An entry whose local header leaves its CRC-32 to a data
+    # descriptor is not checked, because the CRC-32 is not yet known.
     def get_next_entry
       unless @current_entry.nil?
         raise StreamingError, @current_entry if @current_entry.incomplete?
@@ -185,6 +186,7 @@ module Zip
       @bytes_produced = 0
       @crc = ::Zlib.crc32
       @crc_checked = false
+      @crc_error = nil
       @current_entry
     end
 
@@ -339,22 +341,31 @@ module Zip
 
     # Once all of an entry's data has been read, check it against the CRC-32
     # in the central directory, if we have it, or in the local header.
+    #
+    # Keep raising the same error for as long as this entry is being read, so
+    # that a caller who rescues it and reads on is never told that the entry
+    # has simply ended.
     def verify_entry_crc
+      raise @crc_error unless @crc_error.nil?
       return if @crc_checked || @current_entry.nil? || !@decompressor.eof?
 
       @crc_checked = true
       return unless entry_crc_known?
 
-      expected = (@complete_entry || @current_entry).crc
-      raise EntryCRCError, @complete_entry || @current_entry unless @crc == expected
+      entry = @complete_entry || @current_entry
+      return if @crc == entry.crc
+
+      @crc_error = EntryCRCError.new(entry, entry.crc, @crc)
+      raise @crc_error
     end
 
-    # A streamed entry may only have its CRC-32 in a data descriptor after its
-    # data, which has not been read. AES entries are checked by their
-    # authentication code, and AE-2 entries store a CRC-32 of 0 instead of a
-    # real one, so only check an AES entry's CRC-32 if it has one.
+    # A streamed entry with a data descriptor might only have its CRC-32 in
+    # the descriptor after its data, which has not been read, so it is only
+    # checked if its local header records one. AES entries are checked by
+    # their authentication code, and AE-2 entries store a CRC-32 of 0 instead
+    # of a real one, so only check an AES entry's CRC-32 if it has one.
     def entry_crc_known?
-      return false if @complete_entry.nil? && @current_entry.incomplete?
+      return false if @complete_entry.nil? && @current_entry.incomplete? && @current_entry.crc.zero?
 
       entry = @complete_entry || @current_entry
       !(entry.aes? && entry.crc.zero?)

@@ -89,7 +89,15 @@ class LocalCentralMismatchTest < Minitest::Test
     ::Zip::File.open_buffer(::StringIO.new(zip)) do |zip_file|
       error = assert_raises(::Zip::EntryCRCError) { zip_file.read(NAME) }
       assert_equal(NAME, error.entry.name)
-      assert_equal("Entry '#{NAME}' has a CRC-32 that does not match its data.", error.message)
+      assert_equal(::Zlib.crc32('GOOD'), error.expected_crc)
+      assert_equal(::Zlib.crc32('EVIL'), error.actual_crc)
+      assert_equal(
+        format(
+          "Entry '#{NAME}' has a CRC-32 that does not match its data: expected 0x%08x, got 0x%08x.",
+          ::Zlib.crc32('GOOD'), ::Zlib.crc32('EVIL')
+        ),
+        error.message
+      )
     end
   end
 
@@ -98,6 +106,53 @@ class LocalCentralMismatchTest < Minitest::Test
       zis.get_next_entry
 
       assert_raises(::Zip::EntryCRCError) { zis.read }
+    end
+  end
+
+  # A caller that rescues the error and reads on must not be told that the
+  # entry has simply ended, but it can still move on to the next entry.
+  def test_stream_entry_with_a_bad_crc_keeps_raising
+    data = local_entry('bad.txt', 'EVIL', crc: ::Zlib.crc32('GOOD')) +
+           local_entry('good.txt', 'GOOD', crc: ::Zlib.crc32('GOOD'))
+
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      zis.get_next_entry
+      assert_raises(::Zip::EntryCRCError) { zis.read }
+
+      assert_raises(::Zip::EntryCRCError) { zis.read }
+      assert_raises(::Zip::EntryCRCError) { zis.sysread(1) }
+      assert_raises(::Zip::EntryCRCError) { zis.eof? }
+
+      assert_equal('good.txt', zis.get_next_entry.name)
+      assert_equal('GOOD', zis.read)
+    end
+  end
+
+  # An entry with a data descriptor whose local header still records a
+  # CRC-32 is checked against it.
+  def test_stream_entry_with_a_data_descriptor_and_a_bad_crc_raises
+    data = raw_deflate('EVIL')
+    entry = local_entry(
+      NAME, data, method: ::Zip::Entry::DEFLATED, crc: ::Zlib.crc32('GOOD'), size: 0, flags: 8
+    )
+
+    ::Zip::InputStream.open(::StringIO.new(entry)) do |zis|
+      zis.get_next_entry
+
+      assert_raises(::Zip::EntryCRCError) { zis.read }
+    end
+  end
+
+  def test_stream_entry_with_a_data_descriptor_and_a_good_crc
+    data = raw_deflate('GOOD')
+    entry = local_entry(
+      NAME, data, method: ::Zip::Entry::DEFLATED, crc: ::Zlib.crc32('GOOD'), size: 0, flags: 8
+    )
+
+    ::Zip::InputStream.open(::StringIO.new(entry)) do |zis|
+      zis.get_next_entry
+
+      assert_equal('GOOD', zis.read)
     end
   end
 
@@ -172,6 +227,13 @@ class LocalCentralMismatchTest < Minitest::Test
       local:   header_fields(::Zip::Entry::STORED, 'GOOD', 'EVIL'),
       central: header_fields(::Zip::Entry::STORED, 'GOOD', 'EVIL')
     )
+  end
+
+  # A local header followed by its data, for reading as a stream.
+  def local_entry(name, data, crc:, method: ::Zip::Entry::STORED, size: data.bytesize, flags: 0)
+    "PK\x03\x04".b +
+      [20, flags, method, 0, DOS_DATE, crc, data.bytesize, size, name.bytesize, 0].pack('vvvvvVVVvv') +
+      name.b + data.b
   end
 
   def raw_deflate(data)

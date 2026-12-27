@@ -114,15 +114,27 @@ module Zip
     # The entry that has caused this error.
     attr_reader :entry
 
-    # Create a new EntryCRCError with the specified entry.
-    def initialize(entry)
+    # The CRC-32 that the entry declares.
+    attr_reader :expected_crc
+
+    # The CRC-32 of the data that was read from the entry.
+    attr_reader :actual_crc
+
+    # Create a new EntryCRCError with the specified entry and CRC-32s.
+    def initialize(entry, expected_crc, actual_crc)
       super()
       @entry = entry
+      @expected_crc = expected_crc
+      @actual_crc = actual_crc
     end
 
     # The message returned by this error.
     def message
-      "Entry '#{@entry.name}' has a CRC-32 that does not match its data."
+      format(
+        "Entry '%<name>s' has a CRC-32 that does not match its data: " \
+        'expected 0x%<expected>08x, got 0x%<actual>08x.',
+        name: @entry.name, expected: @expected_crc, actual: @actual_crc
+      )
     end
   end
 
