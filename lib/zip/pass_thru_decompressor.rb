@@ -5,21 +5,23 @@ module Zip
     def initialize(*args)
       super
       @read_so_far = 0
+      @eof = false
     end
 
     def read(maxlen = nil)
       return (maxlen.nil? || maxlen.zero? ? '' : nil) if eof?
 
-      if maxlen.nil? || (@read_so_far + maxlen) > decompressed_size
-        maxlen = decompressed_size - @read_so_far
-      end
+      length = [maxlen, decompressed_size - @read_so_far].compact.min
+      data = input_stream.read(length)
 
-      @read_so_far += maxlen
-      input_stream.read(maxlen)
+      # As with `IO#read`, a short read means that there is no more data.
+      @eof = data.nil? || data.bytesize < length
+      @read_so_far += data.bytesize if data
+      data
     end
 
     def eof?
-      @read_so_far >= decompressed_size
+      @eof || @read_so_far >= decompressed_size
     end
 
     # Alias for compatibility. Remove for version 4.
