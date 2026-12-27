@@ -700,6 +700,10 @@ module Zip
     # Unless `Zip.validate_entry_sizes` is `false`, reading from the stream
     # raises EntrySizeError if the entry holds more data than its #size.
     #
+    # The entry's data is never read past its #compressed_size. Reading raises
+    # DecompressionError if compressed data does not end within that size,
+    # or Error if stored data ends before its #size has been read.
+    #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)
       if ftype == :directory

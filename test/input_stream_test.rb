@@ -2,9 +2,11 @@
 
 require_relative 'test_helper'
 require_relative 'helpers/assert_entry'
+require_relative 'helpers/crafted_archives'
 
 class ZipInputStreamTest < Minitest::Test
   include AssertEntry
+  include CraftedArchives
 
   DOS_DATE = 0x21 # 1980-01-01.
 
@@ -448,6 +450,47 @@ class ZipInputStreamTest < Minitest::Test
     end
 
     assert_equal(['0000'], names)
+  end
+
+  def test_read_does_not_inflate_past_the_compressed_size
+    data = deflated_chain(5, 'A'.b * 10_000)
+
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      zis.get_next_entry
+
+      assert_raises(::Zip::DecompressionError) { zis.read }
+    end
+  end
+
+  def test_read_does_not_read_stored_data_past_the_compressed_size
+    data = stored_chain(5, 'A'.b * 10_000)
+
+    ::Zip::InputStream.open(::StringIO.new(data)) do |zis|
+      zis.get_next_entry
+
+      assert_raises(::Zip::Error) { zis.read }
+    end
+  end
+
+  def test_read_stored_and_deflated_entries_to_the_end_of_their_data
+    stored = 'stored data'.b * 100
+    deflated = 'deflated data'.b * 100
+    buffer = ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry('stored', '', nil, ::Zip::Entry::STORED)
+      zos << stored
+      zos.put_next_entry('deflated')
+      zos << deflated
+    end
+
+    ::Zip::InputStream.open(buffer) do |zis|
+      entry = zis.get_next_entry
+      assert_equal(stored, zis.read)
+      assert_equal(entry.next_header_offset, buffer.tell)
+
+      entry = zis.get_next_entry
+      assert_equal(deflated, zis.read)
+      assert_equal(entry.next_header_offset, buffer.tell)
+    end
   end
 
   private

@@ -112,13 +112,17 @@ class ReadEntrySizeTest < Minitest::Test
   end
 
   # The local header can claim any size at all, whatever the central directory
-  # says, so running out of stored data must end the read.
+  # says, so running out of stored data must end the read. The data is read
+  # no further than its compressed size, so the read ends by raising.
   def test_read_stored_entry_with_huge_local_size_terminates
     Zip.validate_entry_sizes = true
 
     buf = zip64_zip('hello', Zip::Entry::STORED, local_size: 1 << 62, central_size: 1 << 20)
     Zip::File.open_buffer(StringIO.new(buf)) do |zf|
-      Timeout.timeout(5) { assert zf.read(ENTRY_NAME).start_with?('hello') }
+      Timeout.timeout(5) do
+        error = assert_raises(Zip::Error) { zf.read(ENTRY_NAME) }
+        assert_equal('Truncated stored entry data', error.message)
+      end
     end
   end
 

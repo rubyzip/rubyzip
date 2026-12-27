@@ -63,6 +63,21 @@ class EncryptionTest < Minitest::Test
     end
   end
 
+  # The compressed size of a traditionally encrypted entry includes its 12
+  # byte encryption header, so nothing past the end of its data is read.
+  def test_decrypt_reads_to_the_end_of_the_entry_data
+    io = ::StringIO.new(::File.binread("#{DATA_DIR}/#{ENCRYPT_ZIP_TEST_FILE}"))
+    Zip::InputStream.open(io, decrypter: Zip::TraditionalDecrypter.new('password')) do |zis|
+      entry = zis.get_next_entry
+      zis.read
+      assert_equal(entry.next_header_offset, io.tell)
+
+      entry = zis.get_next_entry
+      zis.read
+      assert_equal(entry.next_header_offset, io.tell)
+    end
+  end
+
   def test_decrypt_with_wrong_password
     error = assert_raises(Zip::DecompressionError) do
       Zip::InputStream.open(

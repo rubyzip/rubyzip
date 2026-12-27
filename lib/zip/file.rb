@@ -275,6 +275,9 @@ module Zip
     #
     # Unless Zip.validate_entry_sizes is false, raises EntrySizeError if the
     # entry holds more data than its declared size.
+    #
+    # Raises DecompressionError or Error if the entry's data does not fit
+    # within its declared compressed size, as Entry#get_input_stream does.
     def read(entry)
       get_input_stream(entry, &:read)
     end

@@ -187,28 +187,34 @@ module Zip
              @decrypted_io = get_decrypted_io
            else
              @decrypted_io = nil
-             @archive_io
+             ::Zip::BoundedIo.new(@archive_io, entry_compressed_size)
            end
 
       get_decompressor(io)
+    end
+
+    # The size of the entry's data in the archive. Reading the data must not
+    # go past this, or it would run on into whatever follows the entry. Use
+    # the central directory's size, if we have it, as that is the one that
+    # Zip::File has checked against the other entries in the archive.
+    def entry_compressed_size # :nodoc:
+      (@complete_entry || @current_entry).compressed_size
     end
 
     def get_decrypted_io # :nodoc:
       header = @archive_io.read(@decrypter.header_bytesize)
       @decrypter.reset!(header)
 
-      compressed_size =
-        if @current_entry.incomplete? && @current_entry.crc == 0 &&
-           @current_entry.compressed_size == 0 && @complete_entry
-          @complete_entry.compressed_size
-        else
-          @current_entry.compressed_size
-        end
-
+      # The compressed size includes the encryption header that has just been
+      # read and, for AES, the authentication code after the data.
+      compressed_size = entry_compressed_size - @decrypter.header_bytesize
       if @decrypter.kind_of?(::Zip::AESDecrypter)
-        compressed_size -= @decrypter.header_bytesize
         compressed_size -= ::Zip::AESEncryption::AUTHENTICATION_CODE_LENGTH
         check_aes_sizes(compressed_size)
+      elsif compressed_size.negative?
+        raise InvalidEntryError.new(
+          @current_entry.name, 'compressed size is too small for encrypted data'
+        )
       end
 
       ::Zip::DecryptedIo.new(@archive_io, @decrypter, compressed_size)

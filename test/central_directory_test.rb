@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require_relative 'test_helper'
+require_relative 'helpers/crafted_archives'
 
 class ZipCentralDirectoryTest < Minitest::Test
+  include CraftedArchives
+
   DOS_DATE = 0x21 # 1980-01-01.
 
   # A data descriptor, at offset 1, in front of a local header at offset 17.
@@ -386,6 +389,25 @@ class ZipCentralDirectoryTest < Minitest::Test
       assert_equal(1_000, entry.extra[:iunix].uid)
       assert_equal(1_001, entry.extra[:iunix].gid)
       assert_equal(payload, entry.get_input_stream.read)
+    end
+  end
+
+  # Entries whose declared compressed sizes keep them apart, so that they
+  # pass the check when the archive is opened, must not then read on into
+  # the entries after them.
+  def test_read_deflated_entry_past_its_compressed_size_raises
+    data = deflated_chain(5, 'A'.b * 10_000)
+
+    ::Zip::File.open_buffer(::StringIO.new(data)) do |zip_file|
+      assert_raises(::Zip::DecompressionError) { zip_file.read('0000') }
+    end
+  end
+
+  def test_read_stored_entry_past_its_compressed_size_raises
+    data = stored_chain(5, 'A'.b * 10_000)
+
+    ::Zip::File.open_buffer(::StringIO.new(data)) do |zip_file|
+      assert_raises(::Zip::Error) { zip_file.read('0000') }
     end
   end
 
