@@ -78,6 +78,9 @@ module Zip
     # cannot be read, such as one with an unsupported AES encryption strength,
     # different AES extra fields in its local and central directory headers,
     # or a Zip64 extra field that is missing a size or offset.
+    #
+    # Raises Error if two or more entries in the central directory share or
+    # overlap the same local header or data.
     def initialize(path_or_io, create: false, buffer: false,
                    restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
                    restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],

@@ -202,6 +202,7 @@ module Zip
 
       init_local_header_budget(io)
 
+      local_entries = []
       @entry_set = EntrySet.new
       @size.times do
         entry = Entry.read_c_dir_entry(io)
@@ -214,10 +215,29 @@ module Zip
 
         io_save = io.tell
         io.seek(offset, IO::SEEK_SET)
-        entry.read_extra_field(read_local_extra_field(io), local: true)
+        header_start, header_length, extra = read_local_header(io, offset)
+        entry.read_extra_field(header_start.nil? ? '' : extra, local: true)
         io.seek(io_save, IO::SEEK_SET)
 
+        unless header_start.nil?
+          local_entries << [header_start, header_start + header_length + entry.compressed_size]
+        end
+
         @entry_set << entry
+      end
+
+      check_for_overlapping_local_entries(local_entries)
+    end
+
+    # In a well-formed archive each entry has its own local header and data,
+    # and these never overlap. If they did, the same data could be read, and
+    # inflated, once for each entry that points at it.
+    def check_for_overlapping_local_entries(local_entries)
+      local_entries.sort!
+      local_entries.each_cons(2) do |(_, previous_end), (start, _)|
+        next unless start < previous_end
+
+        raise Error, 'Zip consistency problem: overlapping local entries'
       end
     end
 
@@ -239,18 +259,36 @@ module Zip
       raise Error, 'Zip consistency problem: local headers exceed archive size'
     end
 
-    def read_local_extra_field(io)
-      buf = io.read(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) || ''
-      return '' unless buf.bytesize == ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH
+    # Reads the local header at `offset`, and returns its start, its length
+    # and its extra field. Returns nil if there is no local header there.
+    def read_local_header(io, offset)
+      head, n_len, e_len = read_local_static_header(io)
 
-      head, _, _, _, _, _, _, _, _, _, n_len, e_len = buf.unpack('VCCvvvvVVVvv')
-      return '' unless head == ::Zip::LOCAL_ENTRY_SIGNATURE
+      # Skip a data descriptor in front of the header, as Entry#read_local_entry
+      # does, so that the header which is read later is the one checked here.
+      if head == ::Zip::SPLIT_FILE_SIGNATURE && offset.positive?
+        offset += 16
+        io.seek(offset, IO::SEEK_SET)
+        head, n_len, e_len = read_local_static_header(io)
+      end
+      return unless head == ::Zip::LOCAL_ENTRY_SIGNATURE
 
       # Check before reading the extra field, so it is never allocated.
-      consume_local_header_budget(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH + n_len + e_len)
+      header_length = ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH + n_len + e_len
+      consume_local_header_budget(header_length)
 
       io.seek(n_len, IO::SEEK_CUR) # Skip over the entry name.
-      io.read(e_len)
+      [offset, header_length, io.read(e_len)]
+    end
+
+    # Returns the signature, name length and extra field length of the local
+    # header at the current position, or nil if it is truncated.
+    def read_local_static_header(io)
+      buf = io.read(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) || ''
+      return unless buf.bytesize == ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH
+
+      head, _, _, _, _, _, _, _, _, _, n_len, e_len = buf.unpack('VCCvvvvVVVvv')
+      [head, n_len, e_len]
     end
 
     def read_eocds(io) # :nodoc:
