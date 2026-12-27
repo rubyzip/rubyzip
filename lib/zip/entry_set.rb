@@ -107,7 +107,8 @@ module Zip
 
     def glob(pattern, flags = ::File::FNM_PATHNAME | ::File::FNM_DOTMATCH | ::File::FNM_EXTGLOB)
       entries.filter_map do |entry|
-        next nil unless ::File.fnmatch(pattern, entry.name.chomp('/'), flags)
+        entry_name = pattern.end_with?('/') ? entry.name : entry.name.chomp('/')
+        next nil unless ::File.fnmatch(pattern, entry_name, flags)
 
         yield(entry) if block_given?
         entry
