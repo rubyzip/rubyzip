@@ -72,6 +72,113 @@ class FileMutatingTest < Minitest::Test
     end
   end
 
+  def test_chown
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(2, zf.file.chown(123, 456, 'file1', 'dir1'))
+      assert_equal(123, zf.file.stat('dir1').uid)
+      assert_equal(456, zf.file.stat('dir1').gid)
+      assert(zf.commit_required?)
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      %w[file1 dir1].each do |name|
+        assert_equal(123, zf.file.stat(name).uid)
+        assert_equal(456, zf.file.stat(name).gid)
+      end
+    end
+  end
+
+  def test_chown_with_nil_or_minus_one_changes_nothing
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(1, zf.file.chown(nil, nil, 'file1'))
+      assert_equal(1, zf.file.chown(-1, -1, 'file1'))
+      refute(zf.commit_required?)
+      assert_raises(Errno::ENOENT) { zf.file.chown(nil, nil, 'no_such_file') }
+    end
+  end
+
+  def test_chown_converts_ids_to_integers
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.file.chown(123.75, 456.0, 'file1')
+      assert_same(123, zf.file.stat('file1').uid)
+      assert_same(456, zf.file.stat('file1').gid)
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_same(123, zf.file.stat('file1').uid)
+      assert_same(456, zf.file.stat('file1').gid)
+    end
+  end
+
+  def test_chown_only_owner_or_group
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.file.chown(123, 456, 'file1')
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.file.chown(789, nil, 'file1')
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(789, zf.file.stat('file1').uid)
+      assert_equal(456, zf.file.stat('file1').gid)
+      zf.file.chown(-1, 321, 'file1')
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(789, zf.file.stat('file1').uid)
+      assert_equal(321, zf.file.stat('file1').gid)
+    end
+  end
+
+  def test_chown_only_owner_of_new_entry
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.file.open('new_file', 'w') { |f| f.write 'new' }
+      zf.file.chown(123, nil, 'new_file')
+
+      zf.add('added_file', 'test/data/file1.txt')
+      zf.get_entry('added_file').unix_gid = 456
+      zf.file.chown(123, nil, 'added_file')
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(123, zf.file.stat('new_file').uid)
+      assert_equal(0, zf.file.stat('new_file').gid)
+      assert_equal(123, zf.file.stat('added_file').uid)
+      assert_equal(456, zf.file.stat('added_file').gid)
+    end
+  end
+
+  def test_chown_replaces_malformed_field
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      # Conflicts with the IDs the entry already has.
+      zf.get_entry('file1').extra.merge("Ux\x04\x00\x01\x00\x01\x00".b)
+      zf.file.chown(123, 456, 'file1')
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(123, zf.file.stat('file1').uid)
+      assert_equal(456, zf.file.stat('file1').gid)
+    end
+  end
+
+  def test_chown_with_ids_over_16_bits
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_raises(RangeError) { zf.file.chown(65_536, nil, 'file1') }
+      assert_raises(RangeError) { zf.file.chown(nil, 65_536, 'file1') }
+      refute(zf.commit_required?)
+
+      zf.add('added_file', 'test/data/file1.txt')
+      zf.get_entry('added_file').unix_gid = 65_536
+      zf.file.chown(123, nil, 'added_file')
+    end
+
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      assert_equal(123, zf.file.stat('added_file').uid)
+      assert_equal(0, zf.file.stat('added_file').gid)
+    end
+  end
+
   def test_permissions_of_new_entries_before_commit
     skip('New entries are not Unix entries on Windows') if Zip::RUNNING_ON_WINDOWS
 
