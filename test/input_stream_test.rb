@@ -252,6 +252,22 @@ class ZipInputStreamTest < Minitest::Test
     end
   end
 
+  def test_ungetc_moves_pos_back
+    ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
+      zis.get_next_entry
+      first_char = zis.read(1)
+      zis.ungetc(first_char)
+      assert_equal(0, zis.pos)
+      assert_equal(first_char, zis.read(1))
+      assert_equal(1, zis.pos)
+
+      # As with StringIO, pos never goes below zero.
+      zis.ungetc(first_char)
+      zis.ungetc('a')
+      assert_equal(0, zis.pos)
+    end
+  end
+
   def test_readline_then_read
     ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
       zis.get_next_entry

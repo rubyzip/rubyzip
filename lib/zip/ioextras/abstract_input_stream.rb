@@ -173,7 +173,9 @@ module Zip
 
       def ungetc(byte) # :nodoc:
         compact_output_buffer
-        @output_buffer = byte.chr + @output_buffer
+        char = byte.chr
+        @output_buffer = char + @output_buffer
+        @pos = [@pos - char.bytesize, 0].max
       end
 
       def flush # :nodoc:
