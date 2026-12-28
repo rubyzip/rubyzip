@@ -11,6 +11,21 @@ class ZipCentralDirectoryTest < Minitest::Test
   # A data descriptor, at offset 1, in front of a local header at offset 17.
   DATA_DESCRIPTOR_PREFIX = "\0".b + "PK\x07\x08".b + ("\0".b * 12)
 
+  # Enough padding to put a Zip64 EOCD out of the data read from the end of
+  # the file.
+  FAR_PADDING = 256 * 1024
+
+  # Records the most data that any one read returns.
+  class ReadRecordingIO < StringIO
+    attr_reader :largest_read
+
+    def read(...)
+      data = super
+      @largest_read = [@largest_read.to_i, data.to_s.bytesize].max
+      data
+    end
+  end
+
   def teardown
     ::Zip.reset!
   end
@@ -89,6 +104,40 @@ class ZipCentralDirectoryTest < Minitest::Test
       assert_raises(::Zip::Error) do
         ::Zip::CentralDirectory.new.read_from_stream(StringIO.new(data))
       end
+    end
+  end
+
+  # The Zip64 EOCD that the locator points at is too far back to be in the
+  # data read from the end of the file, so it has to be read on its own.
+  def test_read_zip64_eocd_far_from_its_locator
+    io = ReadRecordingIO.new(zip64_end_records(zip64_eocd_record, 0))
+    cdir = ::Zip::CentralDirectory.new
+    cdir.read_from_stream(io)
+
+    assert_equal(0, cdir.size)
+    assert_operator(io.largest_read, :<=, ::Zip::CentralDirectory::MAX_END_OF_CD_SIZE)
+  end
+
+  def test_read_zip64_eocd_far_from_its_locator_with_huge_record_size
+    io = ReadRecordingIO.new(zip64_end_records(zip64_eocd_record(0xFFFFFFFFFFFFFFFF), 0))
+    cdir = ::Zip::CentralDirectory.new
+    cdir.read_from_stream(io)
+
+    assert_equal(0, cdir.size)
+    assert_operator(io.largest_read, :<=, ::Zip::CentralDirectory::MAX_END_OF_CD_SIZE)
+  end
+
+  def test_read_zip64_locator_pointing_far_back_at_no_zip64_eocd
+    data = zip64_end_records(''.b, 0)
+
+    [:read_from_stream, :count_entries].each do |method|
+      io = ReadRecordingIO.new(data)
+      error = assert_raises(::Zip::Error) do
+        ::Zip::CentralDirectory.new.send(method, io)
+      end
+
+      assert_equal('Zip64 end of central directory signature not found', error.message)
+      assert_operator(io.largest_read, :<=, ::Zip::CentralDirectory::MAX_END_OF_CD_SIZE)
     end
   end
 
@@ -447,6 +496,19 @@ class ZipCentralDirectoryTest < Minitest::Test
 
   def eocd(count, size, offset)
     "PK\x05\x06".b + [0, 0, count, count, size, offset, 0].pack('vvvvVVv')
+  end
+
+  # A Zip64 EOCD for an archive with no entries.
+  def zip64_eocd_record(record_size = 44)
+    [0x06064b50, record_size, 45, 45, 0, 0, 0, 0, 0, 0].pack('VQ<vvVVQ<Q<Q<Q<')
+  end
+
+  # `head`, then padding, then a Zip64 EOCD locator that points at `offset`,
+  # and an EOCD that defers to the Zip64 EOCD.
+  def zip64_end_records(head, offset)
+    head + ("\0".b * FAR_PADDING) +
+      [0x07064b50, 0, offset, 1].pack('VVQ<V') +
+      ["PK\x05\x06".b, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0].pack('a4vvvvVVv')
   end
 
   def archive_with_shared_local_header(count, extra, prefix: false)

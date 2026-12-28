@@ -114,7 +114,7 @@ module Zip
 
     def unpack_64_e_o_c_d(buffer) # :nodoc:
       signature,
-      size_of_zip64_e_o_c_d,
+      _size_of_zip64_e_o_c_d,
       _version_made_by,
       _version_needed_for_extract,
       _number_of_this_disk,
@@ -134,18 +134,6 @@ module Zip
       end
 
       validate_size!(@size, size_in_bytes)
-
-      # The size of the record can be wrong, so only take the data we have.
-      zip64_extensible_data_size =
-        size_of_zip64_e_o_c_d - ZIP64_STATIC_EOCD_SIZE + 12
-      @zip64_extensible_data = if zip64_extensible_data_size.zero?
-                                 ''
-                               else
-                                 buffer.slice(
-                                   ZIP64_STATIC_EOCD_SIZE,
-                                   [zip64_extensible_data_size, buffer.bytesize].min
-                                 )
-                               end
     end
 
     def unpack_64_eocd_locator(buffer) # :nodoc:
@@ -329,8 +317,11 @@ module Zip
             raise Error, 'Zip64 end of central directory signature not found'
           end
 
+          # Only read the fixed part of the record, whatever the locator and
+          # the record say about where it is and how big it is: we do not use
+          # its extensible data, so there is no need to read any further.
           io.seek(zip64_eocd_location, IO::SEEK_SET)
-          io.read(zip64_eocd_size)
+          io.read(ZIP64_STATIC_EOCD_SIZE)
         end
 
       # Finally, unpack the Zip64 EOCD.
