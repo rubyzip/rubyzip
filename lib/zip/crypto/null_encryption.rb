@@ -22,10 +22,6 @@ module Zip
       data
     end
 
-    def data_descriptor(_crc32, _compressed_size, _uncompressed_size)
-      ''
-    end
-
     def reset!; end
   end
 end

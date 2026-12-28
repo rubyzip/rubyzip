@@ -46,6 +46,51 @@ class EncryptionTest < Minitest::Test
     end
   end
 
+  def test_encrypt_data_descriptors
+    encrypter = Zip::TraditionalEncrypter.new('password')
+    decrypter = Zip::TraditionalDecrypter.new('password')
+    contents = { 'dir/' => nil, 'dir/a.txt' => 'a' * 100, 'dir/b.txt' => 'b' }
+
+    # The sizes take 8 bytes each if the local header has a Zip64 field.
+    { false => 'VVQ<Q<', :zip64 => 'VVVV' }.each do |suppress, format|
+      buffer = Zip::OutputStream.write_buffer(
+        encrypter: encrypter, suppress_extra_fields: suppress
+      ) do |zos|
+        contents.each do |name, content|
+          zos.put_next_entry(name)
+          zos.write(content) if content
+        end
+      end
+
+      # Each entry has to start where the one before it, with its descriptor, ends.
+      offset = 0
+      Zip::InputStream.open(buffer, decrypter: decrypter) do |zis|
+        contents.each do |name, content|
+          entry = zis.get_next_entry
+          assert_equal(name, entry.name)
+          assert_equal(offset, entry.local_header_offset)
+          offset = entry.next_header_offset
+
+          if content.nil?
+            assert_equal(0, entry.gp_flags & 0b1001)
+            next
+          end
+
+          assert_equal(0b1001, entry.gp_flags & 0b1001)
+          assert_equal(!suppress, entry.zip64?)
+          assert_equal(content, zis.read)
+
+          descriptor = [0x08074b50, entry.crc, entry.compressed_size, entry.size].pack(format)
+          assert_equal(descriptor, buffer.string[offset, descriptor.bytesize])
+          offset += descriptor.bytesize
+        end
+
+        assert_nil(zis.get_next_entry)
+      end
+      assert_equal("PK\x01\x02", buffer.string[offset, 4]) # The central directory.
+    end
+  end
+
   def test_decrypt
     Zip::InputStream.open(
       "#{DATA_DIR}/#{ENCRYPT_ZIP_TEST_FILE}",

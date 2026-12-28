@@ -190,12 +190,8 @@ module Zip
                                        @current_entry.calculate_local_header_size
       @current_entry.size = @compressor.size
       @current_entry.crc = @encrypter.crc(@compressor.crc)
-      @output_stream << @encrypter.data_descriptor(
-        @current_entry.crc,
-        @current_entry.compressed_size,
-        @current_entry.size
-      )
       @current_entry.gp_flags |= @encrypter.gp_flags unless @current_entry.directory?
+      @current_entry.write_data_descriptor(@output_stream)
       @current_entry = nil
       @compressor = ::Zip::NullCompressor.instance
     end
