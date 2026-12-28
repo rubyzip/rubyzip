@@ -1,3 +1,11 @@
+# 3.10.1 (2026-12-28)
+
+- Only read the static Zip64 end of central directory record.
+
+Tooling/internal:
+
+- Fix a test that fails at some times of day on Windows. [#730](https://github.com/rubyzip/rubyzip/pull/730)
+
 # 3.10.0 (2026-12-27)
 
 - Keep access and creation times aligned when merging UT fields. [#705](https://github.com/rubyzip/rubyzip/pull/705)
