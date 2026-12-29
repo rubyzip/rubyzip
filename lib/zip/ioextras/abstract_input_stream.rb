@@ -172,10 +172,13 @@ module Zip
       end
 
       def ungetc(byte) # :nodoc:
+        return if byte.nil?
+
         compact_output_buffer
-        char = byte.chr
-        @output_buffer = char + @output_buffer
-        @pos = [@pos - char.bytesize, 0].max
+        # As with StringIO, a string is pushed back whole, an integer as a byte.
+        bytes = byte.kind_of?(Integer) ? byte.chr : byte.b
+        @output_buffer = bytes + @output_buffer.b
+        @pos = [@pos - bytes.bytesize, 0].max
       end
 
       def flush # :nodoc:

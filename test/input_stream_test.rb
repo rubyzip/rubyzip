@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'stringio'
+
 require_relative 'test_helper'
 require_relative 'helpers/assert_entry'
 require_relative 'helpers/crafted_archives'
@@ -265,6 +267,27 @@ class ZipInputStreamTest < Minitest::Test
       zis.ungetc(first_char)
       zis.ungetc('a')
       assert_equal(0, zis.pos)
+    end
+  end
+
+  def test_ungetc_string_matches_string_io
+    ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
+      entry = zis.get_next_entry
+      io = StringIO.new(zis.read)
+      zis.rewind
+
+      assert_equal(io.tap(&:rewind).read(5), zis.read(5))
+
+      # Longer than what has been read, multibyte and nil.
+      ['XXXXXXXXXX', 'é', nil].each do |data|
+        io.ungetc(data)
+        zis.ungetc(data)
+        assert_equal(io.pos, zis.pos)
+      end
+
+      rest = zis.read
+      assert_equal(io.read.b, rest.b)
+      assert_operator(rest.bytesize, :>, entry.size)
     end
   end
 
