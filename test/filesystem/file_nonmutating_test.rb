@@ -500,6 +500,22 @@ class FileNonmutatingTest < Minitest::Test
     assert_raises(Errno::ENOENT) { missing.to_a }
   end
 
+  def test_readlines_and_foreach_with_limit_and_chomp
+    buffer = Zip::File.open_buffer(create: true) do |zf|
+      zf.get_output_stream('lines.txt') { |stream| stream.write("first\nsecond\n") }
+    end
+
+    Zip::File.open_buffer(buffer) do |zf|
+      assert_equal(%w[first second], zf.file.readlines('lines.txt', chomp: true))
+      assert_equal(['fir', "st\n", 'sec', 'ond', "\n"], zf.file.readlines('lines.txt', 3))
+      assert_equal(%w[first second], zf.file.foreach('lines.txt', chomp: true).to_a)
+
+      lines = []
+      zf.file.foreach('lines.txt', "\n", chomp: true) { |line| lines << line }
+      assert_equal(%w[first second], lines)
+    end
+  end
+
   def test_glob
     ::Zip::File.open('test/data/globTest.zip') do |zf|
       {

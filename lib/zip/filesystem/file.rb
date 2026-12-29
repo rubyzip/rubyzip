@@ -233,8 +233,8 @@ module Zip
 
       alias lstat stat
 
-      def readlines(filename)
-        self.open(filename, &:readlines)
+      def readlines(filename, sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false)
+        self.open(filename) { |is| is.readlines(sep, limit, chomp: chomp) }
       end
 
       def read(filename)
@@ -245,10 +245,10 @@ module Zip
         ::File.popen(*args, &a_proc)
       end
 
-      def foreach(filename, sep = $INPUT_RECORD_SEPARATOR, &a_proc)
-        return enum_for(:foreach, filename, sep) unless block_given?
+      def foreach(filename, sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false, &a_proc)
+        return enum_for(:foreach, filename, sep, limit, chomp: chomp) unless block_given?
 
-        self.open(filename) { |is| is.each_line(sep, &a_proc) }
+        self.open(filename) { |is| is.each_line(sep, limit, chomp: chomp, &a_proc) }
       end
 
       def delete(*args)
