@@ -43,4 +43,29 @@ class RequireTest < Minitest::Test
 
     assert_equal 'true', subprocess(script)
   end
+
+  # Either of these files can be required without the rest of rubyzip, except
+  # for the `English` that `zip.rb` loads.
+  def test_requiring_abstract_input_stream_alone
+    script = "require 'English'; require 'zip/ioextras/abstract_input_stream'; " \
+             'stream = Class.new do; ' \
+             'include Zip::IOExtras::AbstractInputStream; ' \
+             'def produce_input(*) = (@done = true) && "one\ntwo"; ' \
+             'def input_finished? = @done; ' \
+             'end; ' \
+             'print stream.new.gets'
+
+    assert_equal "one\n", subprocess(script)
+  end
+
+  def test_requiring_abstract_output_stream_alone
+    script = "require 'English'; require 'zip/ioextras/abstract_output_stream'; " \
+             'stream = Class.new do; ' \
+             'include Zip::IOExtras::AbstractOutputStream; ' \
+             'def <<(data) = $stdout << data; ' \
+             'end; ' \
+             "stream.new.print('one', 'two'); print ' done'"
+
+    assert_equal 'onetwo done', subprocess(script)
+  end
 end

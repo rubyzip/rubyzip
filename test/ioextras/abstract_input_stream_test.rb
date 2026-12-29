@@ -148,6 +148,24 @@ class AbstractInputStreamTest < Minitest::Test
     assert_equal(3, io.lineno)
   end
 
+  def test_default_separator_is_input_record_separator
+    # Setting `$/` is deprecated, but still changes the default separator.
+    deprecated = Warning[:deprecated]
+    Warning[:deprecated] = false
+    original = $INPUT_RECORD_SEPARATOR
+    $INPUT_RECORD_SEPARATOR = ';'
+
+    assert_equal('a;', TestAbstractInputStream.new('a;b;;c').gets)
+    assert_equal('a;b;;', TestAbstractInputStream.new('a;b;;c').gets(''))
+    assert_equal('a;', TestAbstractInputStream.new('a;b;;c').gets(8))
+    assert_equal('a;', TestAbstractInputStream.new('a;b;;c').readline)
+    assert_equal(%w[a; b; ; c], TestAbstractInputStream.new('a;b;;c').readlines)
+    assert_equal(%w[a; b; ; c], TestAbstractInputStream.new('a;b;;c').each_line.to_a)
+  ensure
+    $INPUT_RECORD_SEPARATOR = original
+    Warning[:deprecated] = deprecated
+  end
+
   def test_gets_with_nil_separator
     io = TestAbstractInputStream.new(TEST_STRING)
 

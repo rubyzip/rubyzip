@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'fake_io'
+require_relative 'record_separator'
 
 module Zip
   module IOExtras # :nodoc:
@@ -86,6 +87,9 @@ module Zip
       # With no arguments given, returns lines as determined by line
       # separator `$/`, or `nil` if none.
       #
+      # In a Ractor other than the main one, a newline is used in place of
+      # `$/`.
+      #
       # With only string argument `sep` given, returns lines as
       # determined by line separator `sep`, or `nil` if none. See the
       # Line Separator documentation in the IO class for more information.
@@ -99,7 +103,7 @@ module Zip
       #
       # Optional keyword argument `chomp` specifies whether line separators
       # are to be omitted.
-      def readlines(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false)
+      def readlines(sep = RecordSeparator.input, limit = nil, chomp: false)
         each(sep, limit, chomp: chomp).to_a
       end
 
@@ -108,6 +112,9 @@ module Zip
       #
       # With no arguments given, returns the next line as determined by line
       # separator `$/`, or `nil` if none.
+      #
+      # In a Ractor other than the main one, a newline is used in place of
+      # `$/`.
       #
       # With only string argument `sep` given, returns the next line as
       # determined by line separator `sep`, or `nil` if none. See the
@@ -122,7 +129,7 @@ module Zip
       #
       # Optional keyword argument `chomp` specifies whether line separators
       # are to be omitted.
-      def gets(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false) # rubocop:disable Metrics/AbcSize,Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity,Metrics/MethodLength
+      def gets(sep = RecordSeparator.input, limit = nil, chomp: false) # rubocop:disable Metrics/AbcSize,Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity,Metrics/MethodLength
         if sep.nil?
           return nil if eof?
 
@@ -132,9 +139,10 @@ module Zip
 
         if sep.respond_to?(:to_int)
           limit = sep.to_int
-          sep   = $INPUT_RECORD_SEPARATOR
+          sep   = RecordSeparator.input
         elsif sep&.empty?
-          sep = "#{$INPUT_RECORD_SEPARATOR}#{$INPUT_RECORD_SEPARATOR}"
+          sep = RecordSeparator.input
+          sep = "#{sep}#{sep}"
         end
 
         encoding = @internal_encoding || @external_encoding
@@ -186,7 +194,7 @@ module Zip
       #
       # Optional keyword argument `chomp` specifies whether line separators
       # are to be omitted.
-      def readline(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false)
+      def readline(sep = RecordSeparator.input, limit = nil, chomp: false)
         raise EOFError if eof?
 
         gets(sep, limit, chomp: chomp)
@@ -202,6 +210,9 @@ module Zip
       # IO class for more information. The two special values for `sep`
       # (`nil` and `""`) are honoured.
       #
+      # In a Ractor other than the main one, a newline is used in place of
+      # `$/`.
+      #
       # With only integer argument `limit` given, limits the number of bytes
       # in each line; see the Line Limit documentation in the IO class for
       # more information.
@@ -212,7 +223,7 @@ module Zip
       # are to be omitted.
       #
       # Returns an `Enumerator` if no block is given.
-      def each(sep = $INPUT_RECORD_SEPARATOR, limit = nil, chomp: false)
+      def each(sep = RecordSeparator.input, limit = nil, chomp: false)
         return to_enum(:each, sep, limit, chomp: chomp) unless block_given?
 
         line_limit = sep.respond_to?(:to_int) ? sep.to_int : limit

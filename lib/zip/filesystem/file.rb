@@ -245,7 +245,7 @@ module Zip
         ::File.popen(*args, &a_proc)
       end
 
-      def foreach(filename, sep = $INPUT_RECORD_SEPARATOR, &a_proc)
+      def foreach(filename, sep = ::Zip::IOExtras::RecordSeparator.input, &a_proc)
         return enum_for(:foreach, filename, sep) unless block_given?
 
         self.open(filename) { |is| is.each_line(sep, &a_proc) }

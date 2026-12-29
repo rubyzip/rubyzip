@@ -51,6 +51,20 @@ class AbstractOutputStreamTest < Minitest::Test
     assert_equal('20', @output_stream.buffer)
   end
 
+  def test_print_ends_with_output_record_separator
+    # Setting `$\` is deprecated, but still ends what `print` writes.
+    deprecated = Warning[:deprecated]
+    Warning[:deprecated] = false
+    original = $OUTPUT_RECORD_SEPARATOR
+    $OUTPUT_RECORD_SEPARATOR = '!'
+
+    @output_stream.print('hello', ' world')
+    assert_equal('hello world!', @output_stream.buffer)
+  ensure
+    $OUTPUT_RECORD_SEPARATOR = original
+    Warning[:deprecated] = deprecated
+  end
+
   def test_printf
     @output_stream.printf('%<dec>d %<hex>04x', dec: 123, hex: 123)
     assert_equal('123 007b', @output_stream.buffer)

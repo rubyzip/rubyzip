@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative 'fake_io'
+require_relative 'record_separator'
 
 module Zip
   module IOExtras # :nodoc:
@@ -18,9 +19,8 @@ module Zip
         self << params.join
 
         # Deflate doesn't like `nil`s or empty strings!
-        unless $OUTPUT_RECORD_SEPARATOR.nil? || $OUTPUT_RECORD_SEPARATOR.empty?
-          self << $OUTPUT_RECORD_SEPARATOR
-        end
+        separator = RecordSeparator.output
+        self << separator unless separator.nil? || separator.empty?
 
         nil
       end
