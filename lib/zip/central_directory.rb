@@ -121,7 +121,7 @@ module Zip
       _number_of_disk_with_start_of_cdir,
       _total_number_of_entries_in_cdir_on_this_disk,
       @size,
-      size_in_bytes,
+      @cdir_size,
       @cdir_offset = buffer.unpack('VQ<vvVVQ<Q<Q<Q<')
 
       # In a damaged file the locator can point at anything, and a stray
@@ -133,7 +133,7 @@ module Zip
         raise Error, 'Zip64 end of central directory record is truncated'
       end
 
-      validate_size!(@size, size_in_bytes)
+      validate_size!(@size, @cdir_size)
     end
 
     def unpack_64_eocd_locator(buffer) # :nodoc:
@@ -157,15 +157,15 @@ module Zip
       number_of_disk_with_start_of_cdir,
       total_number_of_entries_in_cdir_on_this_disk,
       @size,
-      size_in_bytes,
+      @cdir_size,
       @cdir_offset,
       comment_length = buffer.unpack('VvvvvVVv')
 
       complete = !([number_of_this_disk, number_of_disk_with_start_of_cdir,
                     total_number_of_entries_in_cdir_on_this_disk, @size].any?(0xFFFF) ||
-                    size_in_bytes == 0xFFFFFFFF || @cdir_offset == 0xFFFFFFFF)
+                    @cdir_size == 0xFFFFFFFF || @cdir_offset == 0xFFFFFFFF)
 
-      validate_size!(@size, size_in_bytes) if complete
+      validate_size!(@size, @cdir_size) if complete
 
       @comment = if comment_length.positive?
                    buffer.slice(STATIC_EOCD_SIZE, comment_length)
@@ -191,6 +191,7 @@ module Zip
       init_local_header_budget(io)
 
       local_entries = []
+      last_entry_end = @cdir_offset
       @entry_set = EntrySet.new
       @size.times do
         entry = Entry.read_c_dir_entry(io)
@@ -201,11 +202,11 @@ module Zip
         offset = entry.extra[:zip64].relative_header_offset if entry.zip64?
         offset ||= entry.local_header_offset
 
-        io_save = io.tell
+        last_entry_end = io.tell
         io.seek(offset, IO::SEEK_SET)
         header_start, header_length, extra = read_local_header(io, offset)
         entry.read_extra_field(header_start.nil? ? '' : extra, local: true)
-        io.seek(io_save, IO::SEEK_SET)
+        io.seek(last_entry_end, IO::SEEK_SET)
 
         unless header_start.nil?
           local_entries << [header_start, header_start + header_length + entry.compressed_size]
@@ -214,7 +215,16 @@ module Zip
         @entry_set << entry
       end
 
+      check_central_directory_extent(last_entry_end)
       check_for_overlapping_local_entries(local_entries)
+    end
+
+    # If the entries that were read do not fill the central directory exactly,
+    # then there may be others that we have missed, and that other tools find.
+    def check_central_directory_extent(last_entry_end)
+      return if last_entry_end == @cdir_end && @cdir_offset + @cdir_size == @cdir_end
+
+      raise Error, 'Zip consistency problem: entries do not match the central directory'
     end
 
     # In a well-formed archive each entry has its own local header and data,
@@ -285,26 +295,40 @@ module Zip
       eocd_location = data.rindex([END_OF_CD_SIG].pack('V'))
       raise Error, 'Zip end of central directory signature not found' unless eocd_location
 
-      # Parse the EOCD and return if it is complete without Zip64 extensions.
-      return if unpack_e_o_c_d(data.slice(eocd_location..-1))
+      complete = unpack_e_o_c_d(data.slice(eocd_location..-1))
 
-      # Need to read in the Zip64 EOCD locator and then the Zip64 EOCD.
-      zip64_eocd_locator = data.rindex([ZIP64_EOCD_LOCATOR_SIG].pack('V'), eocd_location)
-      unless zip64_eocd_locator
+      # The central directory ends where the end records start.
+      @cdir_end = base_location + eocd_location
+
+      # If there is a Zip64 EOCD locator then it is directly before the EOCD.
+      zip64_eocd_locator = eocd_location - ZIP64_EOCD_LOC_SIZE
+      unless zip64_eocd_locator >= 0 &&
+             data.slice(zip64_eocd_locator, 4) == [ZIP64_EOCD_LOCATOR_SIG].pack('V')
+        return if complete
+
         raise Error, 'Zip64 end of central directory locator signature expected but not found'
       end
 
+      read_zip64_eocd(io, base_location, data, zip64_eocd_locator) unless complete
+      check_zip64_eocds(
+        io, base_location + zip64_eocd_locator,
+        unpack_64_eocd_locator(data.slice(zip64_eocd_locator, ZIP64_EOCD_LOC_SIZE))
+      )
+    end
+
+    def read_zip64_eocd(io, base_location, data, zip64_eocd_locator)
       # Do we already have the Zip64 EOCD in the data we've read?
       zip64_eocd_location = data.rindex([ZIP64_END_OF_CD_SIG].pack('V'), zip64_eocd_locator)
 
       zip64_eocd_data =
         if zip64_eocd_location
           # Yes.
+          @cdir_end = base_location + zip64_eocd_location
           data.slice(zip64_eocd_location..zip64_eocd_locator)
         else
           # No. Read its location from the locator and then read it in.
           zip64_eocd_location = unpack_64_eocd_locator(
-            data.slice(zip64_eocd_locator..eocd_location)
+            data.slice(zip64_eocd_locator, ZIP64_EOCD_LOC_SIZE)
           )
           unless zip64_eocd_location
             raise Error, 'Zip64 end of central directory signature not found'
@@ -320,12 +344,36 @@ module Zip
           # Only read the fixed part of the record, whatever the locator and
           # the record say about where it is and how big it is: we do not use
           # its extensible data, so there is no need to read any further.
+          @cdir_end = zip64_eocd_location
           io.seek(zip64_eocd_location, IO::SEEK_SET)
           io.read(ZIP64_STATIC_EOCD_SIZE)
         end
 
       # Finally, unpack the Zip64 EOCD.
       unpack_64_e_o_c_d(zip64_eocd_data)
+    end
+
+    # Some tools find the Zip64 EOCD from its locator, and others look directly
+    # before the locator. Some use it even if the EOCD does not need it. So any
+    # Zip64 EOCD in either place must describe the same central directory as
+    # the one that we use, or those tools could find different entries.
+    def check_zip64_eocds(io, locator_location, declared_location)
+      adjacent_location = locator_location - ZIP64_STATIC_EOCD_SIZE
+
+      [declared_location, adjacent_location].uniq.each do |location|
+        next unless location.between?(0, adjacent_location)
+
+        io.seek(location, IO::SEEK_SET)
+        signature, _, _, _, _, _, _, size, cdir_size, cdir_offset =
+          io.read(ZIP64_STATIC_EOCD_SIZE).unpack('VQ<vvVVQ<Q<Q<Q<')
+        next unless signature == ZIP64_END_OF_CD_SIG
+
+        unless [size, cdir_size, cdir_offset] == [@size, @cdir_size, @cdir_offset]
+          raise Error, 'Zip consistency problem: end of central directory records do not match'
+        end
+
+        @cdir_end = [@cdir_end, location].min
+      end
     end
 
     def eocd_data(io)

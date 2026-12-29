@@ -81,6 +81,10 @@ module Zip
     #
     # Raises Error if two or more entries in the central directory share or
     # overlap the same local header or data.
+    #
+    # Raises Error if the entries do not exactly fill the central directory, as
+    # some would be missed. This includes archives that have had data added in
+    # front of them without their offsets being adjusted to match.
     def initialize(path_or_io, create: false, buffer: false,
                    restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
                    restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],

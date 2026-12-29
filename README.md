@@ -475,6 +475,8 @@ Zip.validate_declared_number_of_entries = true
 
 It is likely that the default behaviour for this check will be changed to raise an error in version 4.
 
+Whatever this setting is, rubyzip raises a `Zip::Error` if the entries that it reads do not exactly fill the Central Directory, because then there may be other entries that it has missed. This can mean that the file is damaged, that it has been crafted to show different entries to different tools, or that data has been added in front of the archive without its offsets being adjusted to match, as in some self-extracting archives and in Java `.jmod` files.
+
 ### Entry Size Validation
 
 By default (in rubyzip >= 2.0), rubyzip checks that an entry's reported uncompressed size is not smaller than its actual size, and raises `Zip::EntrySizeError` if it is. This applies when `extract`ing an entry, and when reading one with `Zip::File#read`, `Zip::Entry#get_input_stream` or `Zip::InputStream`. This is to help you protect your application against [zip bombs](https://en.wikipedia.org/wiki/Zip_bomb). Before `extract`ing or reading an entry, you should check that its size is in the range you expect. For example, if your application supports processing up to 100 files at once, each up to 10MiB, your zip extraction code might look like:

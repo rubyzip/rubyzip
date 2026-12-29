@@ -538,7 +538,170 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert_equal('hello', saved.read('good'))
   end
 
+  def test_read_archive_whose_entries_fill_the_central_directory
+    assert_equal(%w[a.txt b.txt run.sh], entry_names(three_entry_archive))
+    assert_empty(entry_names(eocd(0, 0, 0)))
+  end
+
+  # Other tools find entries in these archives that we would miss.
+  def test_read_archive_with_entries_that_would_be_missed_raises
+    records = three_central_headers
+    first = records.first.bytesize
+    size = records.sum(&:bytesize)
+    offset = three_local_entries.bytesize
+    damaged = records.join
+    damaged[first, 4] = 'XXXX'
+
+    {
+      'data in front'            => "\0".b + three_entry_archive,
+      'count too low'            => three_entry_archive(count: 2),
+      'count of zero'            => three_entry_archive(count: 0),
+      'damaged second record'    => three_entry_archive(central: damaged),
+      'offset past first record' => three_entry_archive(count: 2, offset: offset + first),
+      'size too small'           => three_entry_archive(size: size - 1),
+      'size too big'             => three_entry_archive(size: size + 1),
+      'gap before the EOCD'      => three_entry_archive(gap: "\0".b * 4)
+    }.each do |description, data|
+      assert_inconsistent(data, description)
+    end
+  end
+
+  # A Zip64 EOCD can be present even if nothing in the EOCD defers to it, and
+  # then other tools might use either of them.
+  def test_read_unneeded_zip64_eocd_that_agrees
+    size = three_central_headers.sum(&:bytesize)
+    offset = three_local_entries.bytesize
+    record = zip64_eocd_record(count: 3, size: size, offset: offset)
+    data = three_entry_archive(gap: record + zip64_locator(offset + size))
+
+    assert_equal(%w[a.txt b.txt run.sh], entry_names(data))
+    assert_equal(3, ::Zip::CentralDirectory.new.count_entries(StringIO.new(data)))
+  end
+
+  def test_read_unneeded_zip64_eocd_that_disagrees_raises
+    size = three_central_headers.sum(&:bytesize)
+    offset = three_local_entries.bytesize
+    good = { count: 3, size: size, offset: offset }
+
+    [{ count: 2 }, { size: size - 1 }, { offset: offset + 1 }].each do |change|
+      record = zip64_eocd_record(**good, **change)
+      data = three_entry_archive(gap: record + zip64_locator(offset + size))
+
+      assert_inconsistent(data, change.inspect)
+      assert_raises(::Zip::Error) { ::Zip::CentralDirectory.new.count_entries(StringIO.new(data)) }
+    end
+  end
+
+  # The Zip64 EOCD can be bigger than its fixed part, so it is not always
+  # directly before its locator, and we can find it even if that is wrong.
+  def test_read_zip64_eocd_with_extensible_data
+    size = three_central_headers.sum(&:bytesize)
+    offset = three_local_entries.bytesize
+    record = zip64_eocd_record(44 + 12, count: 3, size: size, offset: offset) + ("\0".b * 12)
+
+    [offset + size, 0].each do |location|
+      data = three_local_entries + three_central_headers.join + record +
+             zip64_locator(location) + zip64_eocd
+
+      assert_equal(%w[a.txt b.txt run.sh], entry_names(data))
+    end
+  end
+
+  # The EOCD describes one entry, whose comment runs up to the EOCD. That
+  # comment holds the other two entries, and a Zip64 EOCD that describes all
+  # three. Some tools find a Zip64 EOCD from its locator, and others look
+  # directly before the locator, whatever it says.
+  def test_read_unneeded_zip64_eocd_hidden_in_an_entry_comment_raises
+    first, *others = three_central_headers
+    offset = three_local_entries.bytesize
+    size = three_central_headers.sum(&:bytesize)
+    record = zip64_eocd_record(count: 3, size: size, offset: offset)
+
+    [offset + size, 0, 0xFFFFFFFFFFFFFFFF].each do |location|
+      hidden = others.join + record + zip64_locator(location)
+      central = first.dup
+      central[32, 2] = [hidden.bytesize].pack('v') # The comment length.
+      data = three_entry_archive(count: 1, central: central + hidden)
+
+      assert_inconsistent(data, "locator pointing at #{location}")
+    end
+  end
+
+  # As above, but here the EOCD does need a Zip64 EOCD. There are two, and the
+  # locator does not point at the one that is directly before it.
+  def test_read_two_zip64_eocds_that_disagree_raises
+    first, *others = three_central_headers
+    offset = three_local_entries.bytesize
+    size = three_central_headers.sum(&:bytesize)
+    all = zip64_eocd_record(count: 3, size: size, offset: offset)
+    hidden = others.join + all
+    central = first.dup
+    central[32, 2] = [hidden.bytesize].pack('v') # The comment length.
+    central += hidden
+    one = zip64_eocd_record(count: 1, size: central.bytesize, offset: offset)
+    data = three_local_entries + central + one + zip64_locator(offset + size) + zip64_eocd
+
+    assert_inconsistent(data)
+  end
+
+  # Without a locator directly before the EOCD, some tools use what the EOCD
+  # does say, so we must not find a different directory from another locator.
+  def test_read_zip64_eocd_locator_not_directly_before_the_eocd_raises
+    records = three_central_headers
+    first = records.first
+    offset = three_local_entries.bytesize
+    decoy = first +
+            zip64_eocd_record(count: 1, size: first.bytesize, offset: offset) +
+            zip64_locator(offset + first.bytesize)
+    data = three_local_entries + decoy + records.join +
+           eocd(0xFFFF, records.sum(&:bytesize), offset + decoy.bytesize)
+
+    assert_inconsistent(data)
+  end
+
+  def test_commit_archive_with_data_in_front_raises
+    data = "\0".b + three_entry_archive
+
+    Dir.mktmpdir do |dir|
+      path = ::File.join(dir, 'test.zip')
+      ::File.binwrite(path, data)
+
+      assert_raises(::Zip::Error) do
+        ::Zip::File.open(path) { |zip_file| zip_file.comment = 'changed' }
+      end
+
+      assert_equal(data, ::File.binread(path))
+      assert_equal(['test.zip'], Dir.children(dir))
+    end
+  end
+
   private
+
+  def entry_names(data)
+    ::Zip::File.open_buffer(::StringIO.new(data)).entries.map(&:name)
+  end
+
+  def assert_inconsistent(data, message = nil)
+    assert_raises(::Zip::Error, message) { entry_names(data) }
+  end
+
+  def three_local_entries
+    (local_header(0, 'hello'.b) + 'hello'.b) * 3
+  end
+
+  def three_central_headers
+    length = three_local_entries.bytesize / 3
+    %w[a.txt b.txt run.sh].each_with_index.map do |name, i|
+      central_header(name, i * length, 'hello'.b).b
+    end
+  end
+
+  # An archive of three entries that is consistent unless told otherwise.
+  # `gap` is put between the central directory and the EOCD.
+  def three_entry_archive(count: 3, central: three_central_headers.join, gap: ''.b,
+                          size: central.bytesize, offset: three_local_entries.bytesize)
+    three_local_entries + central + gap + eocd(count, size, offset)
+  end
 
   # Entries that all point at the same data, which has no local header.
   def archive_without_local_headers(count)
@@ -568,17 +731,24 @@ class ZipCentralDirectoryTest < Minitest::Test
     "PK\x05\x06".b + [0, 0, count, count, size, offset, 0].pack('vvvvVVv')
   end
 
-  # A Zip64 EOCD for an archive with no entries.
-  def zip64_eocd_record(record_size = 44)
-    [0x06064b50, record_size, 45, 45, 0, 0, 0, 0, 0, 0].pack('VQ<vvVVQ<Q<Q<Q<')
+  # A Zip64 EOCD, by default for an archive with no entries.
+  def zip64_eocd_record(record_size = 44, count: 0, size: 0, offset: 0)
+    [0x06064b50, record_size, 45, 45, 0, 0, count, count, size, offset].pack('VQ<vvVVQ<Q<Q<Q<')
+  end
+
+  def zip64_locator(offset)
+    [0x07064b50, 0, offset, 1].pack('VVQ<V')
+  end
+
+  # An EOCD that defers to a Zip64 EOCD.
+  def zip64_eocd
+    eocd(0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
   end
 
   # `head`, then padding, then a Zip64 EOCD locator that points at `offset`,
   # and an EOCD that defers to the Zip64 EOCD.
   def zip64_end_records(head, offset)
-    head + ("\0".b * FAR_PADDING) +
-      [0x07064b50, 0, offset, 1].pack('VVQ<V') +
-      ["PK\x05\x06".b, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0].pack('a4vvvvVVv')
+    head + ("\0".b * FAR_PADDING) + zip64_locator(offset) + zip64_eocd
   end
 
   def archive_with_shared_local_header(count, extra, prefix: false)
