@@ -2,5 +2,5 @@
 
 module Zip
   # The version of the Rubyzip library.
-  VERSION = '3.10.1'
+  VERSION = '3.10.2'
 end

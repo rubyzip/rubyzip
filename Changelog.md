@@ -1,3 +1,14 @@
+# 3.10.2 (2026-12-29)
+
+- Reject entries whose headers disagree about encryption.
+- Limit the length of the paths that entries are extracted to.
+- Do not save entries that have no valid local header.
+- Reject archives with entries that we would miss.
+
+Tooling/internal:
+
+- Give each entry stream its own position in the archive.
+
 # 3.10.1 (2026-12-28)
 
 - Only read the static Zip64 end of central directory record.
