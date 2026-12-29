@@ -735,6 +735,11 @@ module Zip
     # entry is encrypted, or if the entry has an AES extra field but is not
     # marked as encrypted.
     #
+    # Each stream has its own position, so any number of them can be open at
+    # once, and they can be read in any order. If the archive was opened with
+    # Zip::File.open_buffer, from an IO-like object that has no path and is not
+    # a StringIO, then they must not be read in more than one thread at once.
+    #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)
       if ftype == :directory
@@ -753,7 +758,9 @@ module Zip
           raise "unknown @file_type #{ftype}"
         end
       else
-        zis = ::Zip::InputStream.new(@zipfile, offset: local_header_offset, decrypter: decrypter)
+        zis = ::Zip::InputStream.new(
+          archive_source, offset: local_header_offset, decrypter: decrypter
+        )
         zis.instance_variable_set(:@complete_entry, self)
         zis.get_next_entry
         if block
@@ -829,6 +836,15 @@ module Zip
     end
 
     private
+
+    # Each stream needs its own position in the archive, but a duplicated
+    # StringIO, or an object that wraps another IO, shares it with the original.
+    def archive_source
+      return @zipfile unless @zipfile.respond_to?(:seek)
+      return ::StringIO.new(@zipfile.string, 'r') if @zipfile.instance_of?(::StringIO)
+
+      ::Zip::PositionedIo.new(@zipfile)
+    end
 
     def read_local_header_fields(io) # :nodoc:
       static_sized_fields_buf = io.read(::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) || ''

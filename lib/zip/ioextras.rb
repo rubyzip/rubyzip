@@ -25,6 +25,7 @@ module Zip
 end
 
 require_relative 'ioextras/bounded_io'
+require_relative 'ioextras/positioned_io'
 require_relative 'ioextras/abstract_input_stream'
 require_relative 'ioextras/abstract_output_stream'
 

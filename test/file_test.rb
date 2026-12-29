@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'forwardable'
 
 require_relative 'test_helper'
 require_relative 'helpers/assert_entry'
@@ -10,6 +11,30 @@ require_relative 'helpers/zip_entry_data'
 class ZipFileTest < Minitest::Test
   include CommonZipFileFixture
   include ZipEntryData
+
+  # Random, so that they are too big to be read all at once if deflated.
+  STREAM_CONTENTS = {
+    'a.bin' => Random.new(1).bytes(150_000),
+    'b.bin' => Random.new(2).bytes(200_000)
+  }.freeze
+
+  # An IO-like object that shares its position with its duplicates.
+  class WrappedIO
+    extend Forwardable
+
+    def_delegators :@io, :tell, :seek, :read, :eof, :eof?, :close, :size
+
+    def initialize(io)
+      @io = io
+    end
+  end
+
+  # Every byte in the underlying string is inverted.
+  class InvertedStringIO < ::StringIO
+    def read(...)
+      super&.bytes&.map { |b| b ^ 0xFF }&.pack('C*')
+    end
+  end
 
   OK_DELETE_FILE = 'test/data/generated/okToDelete.txt'
   OK_DELETE_MOVED_FILE = 'test/data/generated/okToDeleteMoved.txt'
@@ -1276,7 +1301,157 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  # Entry streams from the same in-memory archive must not affect each other,
+  # whatever order they are opened and read in.
+  def test_open_buffer_read_entries_in_turns
+    [::Zip::Entry::STORED, ::Zip::Entry::DEFLATED].each do |method|
+      data = archive_of(STREAM_CONTENTS, method)
+
+      each_kind_of_buffer(data) do |source, kind|
+        zf = ::Zip::File.open_buffer(source)
+        streams = STREAM_CONTENTS.keys.to_h { |name| [name, zf.get_input_stream(name)] }
+
+        assert_equal(STREAM_CONTENTS, read_in_turns(streams), "#{kind}, method #{method}")
+      end
+    end
+  end
+
+  def test_open_buffer_open_another_entry_before_reading
+    data = archive_of(STREAM_CONTENTS, ::Zip::Entry::STORED)
+
+    each_kind_of_buffer(data) do |source, kind|
+      zf = ::Zip::File.open_buffer(source)
+      stream = zf.get_input_stream('b.bin')
+      zf.get_input_stream('a.bin') # Opened, but not read.
+
+      assert_equal(STREAM_CONTENTS['b.bin'][0, 1_000], stream.read(1_000), kind)
+    end
+  end
+
+  # The entries have the same size and CRC-32, so nothing else would notice if
+  # the data of one were returned for the other.
+  def test_open_buffer_does_not_return_another_entry_with_the_same_crc
+    contents = {
+      'unlisted.txt' => "this one is not list\x6C\x91\x64\xE4".b,
+      'listed.txt'   => 'this file is on the list'.b
+    }
+    assert_equal(1, contents.values.map { |content| [content.bytesize, Zlib.crc32(content)] }.uniq.size)
+
+    each_kind_of_buffer(archive_of(contents, ::Zip::Entry::STORED)) do |source, kind|
+      zf = ::Zip::File.open_buffer(source)
+      stream = zf.get_input_stream('listed.txt')
+      zf.get_input_stream('unlisted.txt')
+
+      assert_equal(contents['listed.txt'], stream.read, kind)
+    end
+  end
+
+  def test_open_buffer_read_entries_listed_in_a_manifest
+    random = Random.new(1)
+    files = (0...50).to_h { |i| ["file-#{i}.txt", "This is file #{i}."] }
+    names = files.keys * 40 # Enough that the manifest is not read all at once.
+    manifest = names.map { |name| "#{random.bytes(32).unpack1('H*')} #{name}\n" }.join
+    data = archive_of({ 'MANIFEST' => manifest }.merge(files), ::Zip::Entry::DEFLATED)
+
+    [data, ::StringIO.new(data)].each do |source|
+      zf = ::Zip::File.open_buffer(source)
+      listed = []
+      zf.get_input_stream('MANIFEST') do |stream|
+        stream.each_line do |line|
+          name = line.split.last
+          listed << name
+          assert_equal(files[name], zf.read(name))
+        end
+      end
+
+      assert_equal(names, listed)
+    end
+  end
+
+  def test_open_buffer_read_entries_in_threads
+    data = archive_of(STREAM_CONTENTS, ::Zip::Entry::DEFLATED)
+
+    [data, ::StringIO.new(data)].each do |source|
+      zf = ::Zip::File.open_buffer(source)
+      threads = STREAM_CONTENTS.map do |name, content|
+        Thread.new do
+          Thread.current.report_on_exception = false
+          Array.new(50) { zf.read(name) == content }
+        end
+      end
+
+      assert_equal([true], threads.flat_map(&:value).uniq)
+    end
+  end
+
+  def test_open_buffer_extract_and_write_while_reading
+    data = archive_of(STREAM_CONTENTS, ::Zip::Entry::DEFLATED)
+
+    [data, ::StringIO.new(data)].each do |source|
+      zf = ::Zip::File.open_buffer(source)
+      stream = zf.get_input_stream('a.bin')
+      content = stream.read(1_000)
+
+      Dir.mktmpdir do |dir|
+        zf.extract('b.bin', destination_directory: dir)
+        assert_equal(STREAM_CONTENTS['b.bin'], ::File.binread(::File.join(dir, 'b.bin')))
+      end
+      content << stream.read(50_000)
+
+      zf.comment = 'changed'
+      assert_zip_contents(STREAM_CONTENTS, zf.write_buffer.string)
+      content << stream.read
+
+      assert_equal(STREAM_CONTENTS['a.bin'], content)
+    end
+  end
+
+  def test_open_buffer_reading_does_not_move_the_source
+    source = ::StringIO.new(archive_of(STREAM_CONTENTS, ::Zip::Entry::DEFLATED))
+    zf = ::Zip::File.open_buffer(source)
+    source.pos = 42
+
+    assert_equal(STREAM_CONTENTS['a.bin'], zf.read('a.bin'))
+    assert_equal(42, source.pos)
+  end
+
+  # A subclass of StringIO can do more than return the bytes of its string.
+  def test_open_buffer_uses_overridden_methods_of_the_source
+    data = archive_of(STREAM_CONTENTS, ::Zip::Entry::DEFLATED)
+    source = InvertedStringIO.new(data.bytes.map { |b| b ^ 0xFF }.pack('C*'))
+    zf = ::Zip::File.open_buffer(source)
+
+    STREAM_CONTENTS.each { |name, content| assert_equal(content, zf.read(name)) }
+  end
+
   private
+
+  def archive_of(contents, method)
+    ::Zip::OutputStream.write_buffer do |zos|
+      contents.each do |name, content|
+        zos.put_next_entry(name, '', ::Zip::ExtraField.new, method)
+        zos << content
+      end
+    end.string
+  end
+
+  # Yields everything that can be passed to `open_buffer` that has no path.
+  def each_kind_of_buffer(data)
+    yield data.dup, 'String'
+    yield data.dup.freeze, 'frozen String'
+    yield ::StringIO.new(data.dup), 'StringIO'
+    yield Class.new(::StringIO).new(data.dup), 'subclass of StringIO'
+    yield WrappedIO.new(::StringIO.new(data.dup)), 'IO-like object'
+  end
+
+  # Reads a little from each stream at a time, until they have all ended.
+  def read_in_turns(streams)
+    contents = streams.transform_values { ''.b }
+    until streams.values.all?(&:eof?)
+      streams.each { |name, stream| contents[name] << stream.read(7_000).to_s }
+    end
+    contents
+  end
 
   def count_file_opens(target_path, &block)
     opens = 0

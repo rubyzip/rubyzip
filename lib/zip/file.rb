@@ -135,6 +135,9 @@ module Zip
       # stream, and outputs data to a buffer.
       # (This can be used to extract data from a
       # downloaded zip archive without first saving it to disk.)
+      #
+      # Entries can be read in any order, and more than one at a time. See
+      # Entry#get_input_stream for when they can be read in different threads.
       def open_buffer(io = ::StringIO.new, create: false,
                       restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
                       restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],

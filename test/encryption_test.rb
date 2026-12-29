@@ -461,6 +461,32 @@ class EncryptionTest < Minitest::Test
     end
   end
 
+  def test_aes_read_entries_in_turns
+    contents = {
+      'a.bin' => Random.new(1).bytes(100_000),
+      'b.bin' => Random.new(2).bytes(100_000)
+    }
+    encrypter = Zip::AESEncrypter.new('password', Zip::AESEncryption::STRENGTH_256_BIT)
+    zip = Zip::OutputStream.write_buffer(StringIO.new, encrypter: encrypter) do |zos|
+      contents.each do |name, content|
+        zos.put_next_entry(name)
+        zos << content
+      end
+    end
+
+    zip_file = Zip::File.open_buffer(zip)
+    streams = contents.keys.map do |name|
+      zip_file.get_entry(name).get_input_stream(decrypter: aes_decrypter)
+    end
+    read = contents.keys.to_h { |name| [name, ''.b] }
+    10.times do
+      read.each_value.zip(streams) { |content, stream| content << stream.read(10_000) }
+    end
+
+    assert_equal(contents, read)
+    assert(streams.all?(&:eof?)) # This also checks the authentication codes.
+  end
+
   private
 
   def aes_decrypter(password = 'password')
