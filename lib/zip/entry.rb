@@ -700,6 +700,10 @@ module Zip
     # Returns an IO like object for the given ZipEntry.
     # Optional decrypter can be provided for an encrypted entry
     #
+    # The decrypter is ignored if the entry is not encrypted, so a successful
+    # read does not show that the data was protected by a password. If that
+    # matters, check #encrypted? first.
+    #
     # Unless `Zip.validate_entry_sizes` is `false`, reading from the stream
     # raises EntrySizeError if the entry holds more data than its #size.
     #
@@ -710,7 +714,9 @@ module Zip
     # Once the entry has been read to the end, reading raises EntryCRCError if
     # the data does not match the entry's #crc. Reading raises
     # InvalidEntryError if the local header gives a different compression
-    # method from the central directory.
+    # method from the central directory, if they disagree about whether the
+    # entry is encrypted, or if the entry has an AES extra field but is not
+    # marked as encrypted.
     #
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'tmpdir'
 require_relative 'test_helper'
 
 class EncryptionTest < Minitest::Test
@@ -13,6 +14,10 @@ class EncryptionTest < Minitest::Test
   INPUT_FILE3 = 'zip-aes-128.txt'
   INPUT_FILE4 = 'zip-aes-256.txt'
   INPUT_FILE5 = 'mimetype'
+
+  LOCAL_HEADER = "PK\x03\x04".b
+  CENTRAL_HEADER = "PK\x01\x02".b
+  FLAGS_DISAGREE = 'local and central headers disagree about whether it is encrypted'
 
   def setup
     Zip.default_compression = ::Zlib::DEFAULT_COMPRESSION
@@ -384,7 +389,118 @@ class EncryptionTest < Minitest::Test
     )
   end
 
+  # Whether an entry is encrypted is reported from the central directory, so
+  # its data must not be read as plaintext because the local header disagrees.
+  def test_aes_local_encryption_flag_cleared_is_rejected
+    [Zip::Entry::STORED, Zip::Entry::DEFLATED].each do |method|
+      zip = forge_plaintext(aes_zip(method), method, central: false)
+
+      assert_forged_entry_rejected(zip, FLAGS_DISAGREE, aes_decrypter)
+      assert_forged_entry_rejected(zip, FLAGS_DISAGREE, aes_decrypter('wrong_password'))
+    end
+  end
+
+  def test_aes_central_encryption_flag_cleared_is_rejected
+    zip = aes_zip
+    clear_encryption_flag(zip, CENTRAL_HEADER)
+
+    assert_forged_entry_rejected(zip, FLAGS_DISAGREE, aes_decrypter, encrypted: false)
+  end
+
+  def test_aes_record_without_encryption_flags_is_rejected
+    [Zip::Entry::STORED, Zip::Entry::DEFLATED].each do |method|
+      zip = forge_plaintext(aes_zip(method), method)
+      reason = 'it has an AES extra field but is not marked as encrypted'
+
+      assert_forged_entry_rejected(zip, reason, aes_decrypter, encrypted: false)
+      assert_aes_entry_rejected_when_read(zip, reason)
+    end
+  end
+
+  def test_traditional_local_encryption_flag_cleared_is_rejected
+    encrypter = Zip::TraditionalEncrypter.new('password')
+    zip = encrypted_zip(encrypter, Zip::Entry::STORED)
+    zip = forge_plaintext(zip, Zip::Entry::STORED, central: false)
+
+    assert_forged_entry_rejected(zip, FLAGS_DISAGREE, Zip::TraditionalDecrypter.new('password'))
+  end
+
+  def test_extract_with_local_encryption_flag_cleared_leaves_no_file
+    zip = forge_plaintext(aes_zip, Zip::Entry::DEFLATED, central: false)
+
+    Dir.mktmpdir do |dir|
+      Zip::File.open_buffer(StringIO.new(zip)) do |zip_file|
+        assert_raises(Zip::InvalidEntryError) do
+          zip_file.extract('secret.txt', destination_directory: dir)
+        end
+      end
+
+      refute_path_exists(File.join(dir, 'secret.txt'))
+    end
+  end
+
+  # Directories have no data to encrypt, so an AES record on one is harmless
+  # and must not stop the entries after it from being read.
+  def test_aes_record_on_an_unencrypted_directory_is_allowed
+    aes = Zip::ExtraField.new("\x01\x99\x07\x00\x02\x00AE\x03\x00\x00".b)
+    zip = Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry('adir/', '', aes, Zip::Entry::STORED)
+      zos.put_next_entry('adir/file.txt')
+      zos << 'hello'
+    end.string
+    zip[8, 2] = [Zip::Entry::STORED].pack('v')
+
+    Zip::InputStream.open(StringIO.new(zip)) do |zis|
+      entry = zis.get_next_entry
+      assert_equal('adir/', entry.name)
+      assert(entry.aes?)
+      refute(entry.encrypted?)
+
+      assert_equal('adir/file.txt', zis.get_next_entry.name)
+      assert_equal('hello', zis.read)
+    end
+  end
+
   private
+
+  def aes_decrypter(password = 'password')
+    Zip::AESDecrypter.new(password, Zip::AESEncryption::STRENGTH_256_BIT)
+  end
+
+  # Mark the entry in `zip` as not encrypted, in its local header and also,
+  # unless told otherwise, in the central directory. Then overwrite the start
+  # of its data with plaintext, as somebody without the password could.
+  def forge_plaintext(zip, compression_method, central: true)
+    data = 'EVIL!'
+    if compression_method == Zip::Entry::DEFLATED
+      data = Zlib::Deflate.new(Zlib::DEFAULT_COMPRESSION, -Zlib::MAX_WBITS).deflate(data, Zlib::FINISH)
+    end
+
+    clear_encryption_flag(zip, LOCAL_HEADER)
+    clear_encryption_flag(zip, CENTRAL_HEADER) if central
+    zip[30 + zip[26, 4].unpack('vv').sum, data.bytesize] = data
+    zip
+  end
+
+  # The flags are 6 bytes into a local header, and 8 into a central one.
+  def clear_encryption_flag(zip, signature)
+    offset = zip.index(signature) + (signature == LOCAL_HEADER ? 6 : 8)
+    assert_equal(1, zip.getbyte(offset) & 1)
+    zip.setbyte(offset, zip.getbyte(offset) & ~1)
+  end
+
+  def assert_forged_entry_rejected(zip, reason, decrypter, encrypted: true)
+    Zip::File.open_buffer(StringIO.new(zip)) do |zip_file|
+      entry = zip_file.find_entry('secret.txt')
+      assert_equal(encrypted, entry.encrypted?)
+
+      error = assert_raises(Zip::InvalidEntryError) do
+        entry.get_input_stream(decrypter: decrypter, &:read)
+      end
+      assert_equal('secret.txt', error.entry_name)
+      assert_equal("Entry 'secret.txt' cannot be read: #{reason}.", error.message)
+    end
+  end
 
   def assert_aes_entry_rejected_when_read(zip, reason)
     Zip::InputStream.open(
@@ -400,8 +516,12 @@ class EncryptionTest < Minitest::Test
   # Write an AES-256 encrypted zip with a single entry, `secret.txt`, whose
   # sizes are in its local header rather than in a Zip64 extra field.
   def aes_zip(compression_method = Zip::Entry::DEFLATED)
-    Zip.write_zip64_support = false
     encrypter = Zip::AESEncrypter.new('password', Zip::AESEncryption::STRENGTH_256_BIT)
+    encrypted_zip(encrypter, compression_method)
+  end
+
+  def encrypted_zip(encrypter, compression_method)
+    Zip.write_zip64_support = false
     Zip::OutputStream.write_buffer(StringIO.new, encrypter: encrypter) do |zos|
       zos.put_next_entry('secret.txt', '', Zip::ExtraField.new, compression_method)
       zos << 'hello'

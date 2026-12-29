@@ -380,6 +380,8 @@ Zip::File.open('aes-encrypted-file.zip') do |zip|
 end
 ```
 
+The decrypter is ignored if an `Entry` is not encrypted, so a successful read does not show that the data was protected by a password. If that matters to your application, check `entry.encrypted?` (or `entry.aes?`, to insist on AES) before reading.
+
 _This is an evolving feature and the interface for encryption may change in future versions._
 
 ## Known issues
@@ -498,7 +500,7 @@ Note that if you use the lower level `Zip::InputStream` interface directly, some
 
 Data is inflated in chunks, so slightly more than the reported size might be held in memory before the error is raised. With the default `Zip.inflater_chunk_size` of 4096 bytes this is at most about 4MiB; raising `Zip.inflater_chunk_size` raises this limit in proportion.
 
-rubyzip also checks the data of each entry against its CRC-32 once the entry has been read to the end, and raises `Zip::EntryCRCError` if they do not match. When reading with `Zip::File`, the sizes, compression method and CRC-32 in the central directory are used, and an entry whose local header gives a different compression method raises `Zip::InvalidEntryError`. If `extract` fails for any of these reasons, the partly written file is removed.
+rubyzip also checks the data of each entry against its CRC-32 once the entry has been read to the end, and raises `Zip::EntryCRCError` if they do not match. When reading with `Zip::File`, the sizes, compression method and CRC-32 in the central directory are used, and an entry whose local header gives a different compression method, or disagrees about whether the entry is encrypted, raises `Zip::InvalidEntryError`. If `extract` fails for any of these reasons, the partly written file is removed.
 
 ### Compression level
 

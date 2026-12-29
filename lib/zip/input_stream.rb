@@ -78,7 +78,8 @@ module Zip
     #
     # Raises InvalidEntryError if the next entry cannot be read, such as one
     # with an unsupported AES encryption strength, a Zip64 extra field that is
-    # missing a size, or sizes that are inconsistent with its AES encryption.
+    # missing a size, sizes that are inconsistent with its AES encryption, or
+    # an AES extra field when it is not marked as encrypted.
     # The stream cannot move past such an entry, so any entries after it cannot
     # be read either.
     #
@@ -180,6 +181,7 @@ module Zip
       end
 
       check_compression_methods
+      check_encryption_flags
 
       @decompressor = assemble_io
       flush
@@ -199,6 +201,27 @@ module Zip
 
       raise InvalidEntryError.new(
         @current_entry.name, 'local and central headers have different compression methods'
+      )
+    end
+
+    # The central directory says whether the entry is encrypted, and that is
+    # what Zip::File reports. If the local header disagrees, or an entry with
+    # an AES record is not marked as encrypted, then the data could be read
+    # without being decrypted or authenticated.
+    def check_encryption_flags # :nodoc:
+      entry = @complete_entry || @current_entry
+
+      if entry.encrypted? != @current_entry.encrypted?
+        raise InvalidEntryError.new(
+          @current_entry.name, 'local and central headers disagree about whether it is encrypted'
+        )
+      end
+
+      # Directories have no data to encrypt.
+      return if entry.encrypted? || entry.directory? || !entry.aes?
+
+      raise InvalidEntryError.new(
+        @current_entry.name, 'it has an AES extra field but is not marked as encrypted'
       )
     end
 
