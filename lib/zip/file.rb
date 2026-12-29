@@ -371,6 +371,9 @@ module Zip
     # NB: The caller is responsible for making sure `destination_directory` is
     # safe, if it is passed.
     #
+    # Raises Errno::ENAMETOOLONG if `entry_path`, which defaults to the name of
+    # the entry, is longer than 4,096 bytes.
+    #
     # If +entry+ is a name (rather than a Zip::Entry) and
     # Zip.allow_duplicate_entry_names is on and more than one entry shares
     # that name, the first matching entry is used (a filesystem destination
@@ -391,6 +394,9 @@ module Zip
     # Symlink entries are ignored (skipped, with a warning) rather than
     # extracted. See `Entry#extract` for the path-safety checks applied to
     # every other entry.
+    #
+    # Raises Errno::ENAMETOOLONG on reaching an entry whose name is longer than
+    # 4,096 bytes. Entries that were extracted before it are left in place.
     #
     # NB: The caller is responsible for making sure `destination_directory` is
     # safe, if it is passed.

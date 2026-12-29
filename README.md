@@ -282,6 +282,8 @@ end
 
 As with `extract`, existing files at the destination will raise `Zip::DestinationExistsError` unless a block is passed to resolve the conflict (see [Existing Files](#existing-files) below). Symlink entries are always skipped (ignored, with a warning), rather than extracted.
 
+Both `extract` and `extract_all` raise `Errno::ENAMETOOLONG` for an entry whose path, relative to the destination directory, is longer than 4,096 bytes. This is the longest path that Linux allows; other platforms may allow less.
+
 ### Reading a Zip file with `Zip::InputStream`
 
 `Zip::InputStream` can be used for faster reading of zip file content because it does not read the Central directory up front.

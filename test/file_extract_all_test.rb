@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'tmpdir'
+
 require_relative 'test_helper'
 
 class ZipFileExtractAllTest < Minitest::Test
@@ -157,6 +159,22 @@ class ZipFileExtractAllTest < Minitest::Test
 
     assert called
     assert_equal 'top level file', ::File.read(::File.join(DEST_DIR, 'top.txt'))
+  end
+
+  # Creating the directories for a very long path can use a lot of memory, so
+  # it must be refused before any of them are created.
+  def test_extract_all_with_a_path_that_is_too_long
+    ['a/' * 2049, "#{'a/' * 2049}file.txt"].each do |name|
+      buffer = Zip::OutputStream.write_buffer { |zos| zos.put_next_entry(name) }
+
+      Dir.mktmpdir do |dir|
+        Zip::File.open_buffer(buffer) do |zf|
+          assert_raises(Errno::ENAMETOOLONG) { zf.extract_all(dir) }
+        end
+
+        assert_empty(Dir.children(dir))
+      end
+    end
   end
 
   private

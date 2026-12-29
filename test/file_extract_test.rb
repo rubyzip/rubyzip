@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'fileutils'
+require 'tmpdir'
 
 require_relative 'test_helper'
 require_relative 'helpers/assert_entry'
@@ -214,6 +215,61 @@ class ZipFileExtractTest < Minitest::Test
           )
         end
       end
+    end
+  end
+
+  # Creating the directories for a very long path can use a lot of memory, so
+  # it must be refused before any of them are created.
+  def test_extract_directory_with_a_path_that_is_too_long
+    assert_extract_path_too_long('a/' * 2049)
+  end
+
+  def test_extract_path_that_is_too_long_and_leaves_the_destination
+    assert_extract_path_too_long(('a/' * 820) + ('../' * 821))
+  end
+
+  def test_extract_path_length_limit
+    entry = ::Zip::Entry.new('test.zip', 'a')
+
+    assert(entry.safe_extract_path('.', 'a' * 4096).end_with?("/#{'a' * 4096}"))
+    assert_raises(::Errno::ENAMETOOLONG) { entry.safe_extract_path('.', 'a' * 4097) }
+
+    # The limit is in bytes, not characters.
+    assert_raises(::Errno::ENAMETOOLONG) { entry.safe_extract_path('.', "\u00e9" * 2049) }
+  end
+
+  # The limit applies to the path being written, not to the entry's name.
+  def test_extract_entry_with_a_long_name_to_a_short_path
+    name = "#{'a/' * 2049}file.txt"
+
+    Dir.mktmpdir do |dir|
+      ::Zip::File.open_buffer(zip_with_entry(name, 'hello')) do |zf|
+        assert_equal('hello', zf.read(name))
+        zf.extract(name, 'short.txt', destination_directory: dir)
+      end
+
+      assert_equal('hello', ::File.read(::File.join(dir, 'short.txt')))
+    end
+  end
+
+  private
+
+  def zip_with_entry(name, content = nil)
+    ::Zip::OutputStream.write_buffer do |zos|
+      zos.put_next_entry(name)
+      zos << content if content
+    end
+  end
+
+  def assert_extract_path_too_long(name)
+    Dir.mktmpdir do |dir|
+      ::Zip::File.open_buffer(zip_with_entry(name)) do |zf|
+        assert_raises(::Errno::ENAMETOOLONG) do
+          zf.extract(name, destination_directory: dir)
+        end
+      end
+
+      assert_empty(Dir.children(dir))
     end
   end
 end

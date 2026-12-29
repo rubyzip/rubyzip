@@ -24,6 +24,12 @@ module Zip
     COMPRESSION_LEVEL_FAST_GPFLAG = 0b100      # :nodoc:
     COMPRESSION_LEVEL_MAX_GPFLAG = 0b010       # :nodoc:
 
+    # The longest path, in bytes, that an entry can be extracted to, relative
+    # to the destination directory. This is the longest path that Linux allows;
+    # macOS allows less.
+    MAX_EXTRACT_PATH_LENGTH = 4096
+    private_constant :MAX_EXTRACT_PATH_LENGTH
+
     attr_accessor :comment, :compressed_size, :follow_symlinks, :name,
                   :restore_ownership, :restore_permissions, :restore_times,
                   :unix_gid, :unix_perms, :unix_uid
@@ -310,6 +316,10 @@ module Zip
     # directory would mask that. Bulk operations such as `extract_all`,
     # which have no such earlier-entry to skip past, opt into this.
     #
+    # Raises Errno::ENAMETOOLONG, before anything is written, if `entry_path`
+    # is longer than 4,096 bytes. An entry with a longer name can still be
+    # extracted by passing a shorter `entry_path`.
+    #
     # Raises the same errors as #get_input_stream if the entry's data cannot
     # be read, and removes the partly written file before doing so.
     def extract(entry_path = @name, destination_directory: '.',
@@ -341,6 +351,13 @@ module Zip
     # Returns the absolute path that `entry_path` would be extracted to within
     # `destination_directory`, or nil if that path would fall outside of it.
     def safe_extract_path(destination_directory = '.', entry_path = @name) # :nodoc:
+      # Resolving a path, or creating its parent directories, can take time and
+      # memory proportional to the square of its length, so check it first.
+      length = entry_path.to_s.bytesize
+      if length > MAX_EXTRACT_PATH_LENGTH
+        raise ::Errno::ENAMETOOLONG, "entry path is #{length} bytes"
+      end
+
       dest_dir = ::File.absolute_path(destination_directory || '.')
       path = ::File.absolute_path(::File.join(dest_dir, entry_path))
 
