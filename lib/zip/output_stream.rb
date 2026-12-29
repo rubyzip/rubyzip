@@ -171,7 +171,13 @@ module Zip
 
     def copy_raw_entry_data(entry, io, src_pos)
       io.seek(src_pos, IO::SEEK_SET)
-      ::Zip::Entry.read_local_entry(io)
+
+      # Without a local header we cannot tell where the entry's data is, and it
+      # has not been checked for overlaps with the data of other entries.
+      if ::Zip::Entry.read_local_entry(io).nil?
+        raise InvalidEntryError.new(entry.name, 'no valid local header found')
+      end
+
       IOExtras.copy_stream_n(@output_stream, io, entry.compressed_size)
     end
 

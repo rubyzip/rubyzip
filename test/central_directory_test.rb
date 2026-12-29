@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'tmpdir'
+
 require_relative 'test_helper'
 require_relative 'helpers/crafted_archives'
 
@@ -476,7 +478,75 @@ class ZipCentralDirectoryTest < Minitest::Test
     assert_raises(::Zip::Error) { ::Zip::File.open_buffer(::StringIO.new(data)) }
   end
 
+  # Entries with no local header are not checked for overlaps when an archive
+  # is opened, so their data must not be copied when it is saved. Otherwise the
+  # same data could be written once for each entry that points at it.
+  def test_save_buffer_with_entries_without_local_headers_raises
+    zip_file = ::Zip::File.open_buffer(::StringIO.new(archive_without_local_headers(10)))
+    assert_equal(10, zip_file.size)
+
+    zip_file.comment = 'changed'
+    error = assert_raises(::Zip::InvalidEntryError) { zip_file.write_buffer }
+    assert_equal('00000', error.entry_name)
+    assert_equal("Entry '00000' cannot be read: no valid local header found.", error.message)
+  end
+
+  def test_save_buffer_over_its_source_without_local_headers_raises
+    data = archive_without_local_headers(10)
+    source = ::StringIO.new(data.dup)
+
+    assert_raises(::Zip::InvalidEntryError) do
+      ::Zip::File.open_buffer(source) { |zip_file| zip_file.comment = 'changed' }
+    end
+
+    assert_equal(data, source.string)
+  end
+
+  def test_commit_with_entries_without_local_headers_raises
+    data = archive_without_local_headers(10)
+
+    Dir.mktmpdir do |dir|
+      path = ::File.join(dir, 'test.zip')
+      ::File.binwrite(path, data)
+
+      assert_raises(::Zip::InvalidEntryError) do
+        ::Zip::File.open(path) { |zip_file| zip_file.comment = 'changed' }
+      end
+
+      assert_equal(data, ::File.binread(path))
+      assert_equal(['test.zip'], Dir.children(dir))
+    end
+  end
+
+  def test_save_after_removing_an_entry_without_a_local_header
+    good = local_header(0, 'hello'.b) + 'hello'.b
+    bad = "\0".b * 40
+    central = central_header('good', 0, 'hello'.b) +
+              central_header('bad', good.bytesize, 'lost!'.b)
+    data = good + bad + central + eocd(2, central.bytesize, good.bytesize + bad.bytesize)
+
+    zip_file = ::Zip::File.open_buffer(::StringIO.new(data))
+    assert_equal('hello', zip_file.read('good'))
+
+    zip_file.comment = 'changed'
+    error = assert_raises(::Zip::InvalidEntryError) { zip_file.write_buffer }
+    assert_equal('bad', error.entry_name)
+
+    zip_file.remove('bad')
+    saved = ::Zip::File.open_buffer(zip_file.write_buffer)
+    assert_equal(['good'], saved.entries.map(&:name))
+    assert_equal('hello', saved.read('good'))
+  end
+
   private
+
+  # Entries that all point at the same data, which has no local header.
+  def archive_without_local_headers(count)
+    payload = 'A'.b * 100
+    region = ("\0".b * ::Zip::LOCAL_ENTRY_STATIC_HEADER_LENGTH) + payload
+    central = (0...count).map { |i| central_header(format('%05d', i), 0, payload) }.join
+    region + central + eocd(count, central.bytesize, region.bytesize)
+  end
 
   def unknown_extra_field(length)
     "\x77\x77".b + [length].pack('v') + ("\0".b * length)

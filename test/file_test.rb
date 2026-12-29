@@ -915,7 +915,10 @@ class ZipFileTest < Minitest::Test
     assert_nil(zf_read.entries.detect { |e| e.name == old_name })
     zf_read.close
 
-    zf.close
+    # The archive has been replaced since `zf` was opened, so its entries are
+    # no longer where `zf` expects them. It must not save over the new archive.
+    assert_raises(::Zip::InvalidEntryError) { zf.close }
+    assert_equal(buffer.string, File.binread(TEST_ZIP.zip_name))
   end
 
   # This test tests that after commit, you

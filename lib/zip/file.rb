@@ -434,6 +434,12 @@ module Zip
 
     # Commits changes that has been made since the previous commit to
     # the zip archive.
+    #
+    # Raises InvalidEntryError, and leaves the archive as it was, if an entry
+    # to be kept has no valid local header, as its data cannot be found. The
+    # other entries can still be saved if that entry is removed first. This is
+    # also raised if the archive has been replaced since it was opened, and an
+    # entry is no longer in the same place.
     def commit
       return if name.kind_of?(StringIO) || !commit_required?
 
@@ -458,6 +464,10 @@ module Zip
     # was read from, as it is when ::open_buffer is used with a block. In that
     # case its contents are replaced with the new archive, and this Zip::File
     # is re-read from it.
+    #
+    # Raises InvalidEntryError if an entry has no valid local header, as #commit
+    # does. If +io+ is not what this archive was read from, then part of the new
+    # archive might already have been written to it.
     def write_buffer(io = ::StringIO.new)
       return io unless commit_required?
       return overwrite_source(io) if source?(io)
