@@ -507,7 +507,7 @@ class FileNonmutatingTest < Minitest::Test
 
     Zip::File.open_buffer(buffer) do |zf|
       assert_equal(%w[first second], zf.file.readlines('lines.txt', chomp: true))
-      assert_equal(["fir", "st\n", "sec", "ond", "\n"], zf.file.readlines('lines.txt', 3))
+      assert_equal(%W[fir st\n sec ond \n], zf.file.readlines('lines.txt', 3))
       assert_equal(%w[first second], zf.file.foreach('lines.txt', chomp: true).to_a)
 
       lines = []
