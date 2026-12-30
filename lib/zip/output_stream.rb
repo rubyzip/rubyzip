@@ -139,6 +139,10 @@ module Zip
       check_duplicate_name(entry, 'copy_raw_entry')
       @cdir << entry
       src_pos = entry.local_header_offset
+      # The local header has the CRC and sizes, so a data descriptor isn't needed. With
+      # traditional encryption the flag also determines how the password is checked, so
+      # keep it there and write a descriptor after the data.
+      entry.gp_flags &= ~Entry::DATA_DESCRIPTOR_GPFLAG if !entry.encrypted? || entry.aes?
       entry.write_local_entry(@output_stream)
       @compressor = NullCompressor.instance
       if @raw_source_path && entry.zipfile == @raw_source_path
@@ -147,6 +151,7 @@ module Zip
       else
         entry.get_raw_input_stream { |is| copy_raw_entry_data(entry, is, src_pos) }
       end
+      entry.write_data_descriptor(@output_stream)
       @compressor = NullCompressor.instance
       @current_entry = nil
     end
@@ -191,12 +196,8 @@ module Zip
                                        @current_entry.calculate_local_header_size
       @current_entry.size = @compressor.size
       @current_entry.crc = @encrypter.crc(@compressor.crc)
-      @output_stream << @encrypter.data_descriptor(
-        @current_entry.crc,
-        @current_entry.compressed_size,
-        @current_entry.size
-      )
       @current_entry.gp_flags |= @encrypter.gp_flags unless @current_entry.directory?
+      @current_entry.write_data_descriptor(@output_stream)
       @current_entry = nil
       @compressor = ::Zip::NullCompressor.instance
     end
@@ -205,6 +206,8 @@ module Zip
       finalize_current_entry
       check_duplicate_name(entry, 'put_next_entry')
       @encrypter.prepare_entry(entry)
+      # The encrypter sets this again if it writes a data descriptor.
+      entry.gp_flags &= ~Entry::DATA_DESCRIPTOR_GPFLAG
       @cdir << entry
       entry.write_local_entry(@output_stream, suppress_extra_fields: @suppress_extra_fields)
       @encrypter.reset!

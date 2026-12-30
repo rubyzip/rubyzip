@@ -63,9 +63,8 @@ class AESEncrypterTest < Minitest::Test
     assert_equal 1, encrypter.gp_flags
   end
 
-  def test_data_descriptor_and_crc_are_suppressed
+  def test_crc_is_suppressed
     encrypter = Zip::AESEncrypter.new(@password, Zip::AESEncryption::STRENGTH_256_BIT)
-    assert_equal '', encrypter.data_descriptor(12_345, 100, 100)
     assert_equal 0, encrypter.crc(12_345)
   end
 

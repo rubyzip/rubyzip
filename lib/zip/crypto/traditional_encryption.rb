@@ -117,10 +117,6 @@ module Zip
       result
     end
 
-    def data_descriptor(crc32, compressed_size, uncompressed_size)
-      [0x08074b50, crc32, compressed_size, uncompressed_size].pack('VVVV')
-    end
-
     def reset!
       reset_keys!
     end

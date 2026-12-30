@@ -110,10 +110,6 @@ module Zip
       encrypted_data
     end
 
-    def data_descriptor(*)
-      ''
-    end
-
     def trailer
       encrypted_data = encrypt_blocks(final: true)
       @hmac.update(encrypted_data)
