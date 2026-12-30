@@ -175,8 +175,14 @@ module Zip
         return if byte.nil?
 
         compact_output_buffer
-        # As with StringIO, a string is pushed back whole, an integer as a byte.
-        bytes = byte.kind_of?(Integer) ? byte.chr : byte.b
+        # Strings are pushed back whole. Preserve byte values for binary streams,
+        # and encode larger integer code points as UTF-8 characters.
+        bytes = if byte.kind_of?(Integer)
+                  encoding = @internal_encoding || (byte > 255 ? Encoding::UTF_8 : Encoding::ASCII_8BIT)
+                  byte.chr(encoding)
+                else
+                  byte.b
+                end
         @output_buffer = bytes + @output_buffer.b
         @pos = [@pos - bytes.bytesize, 0].max
       end
