@@ -503,6 +503,33 @@ class ZipFileTest < Minitest::Test
     assert(sizes[1] > sizes[2])
   end
 
+  def test_no_compression_as_default_with_existing_entries
+    Dir.mktmpdir do |tmp|
+      test_zip = File.join(tmp, 'test.zip')
+      src_file = 'test/data/file2.txt'
+      contents = File.binread(src_file)
+
+      ::Zip::File.open(test_zip, create: true) do |zf|
+        zf.add('existing.txt', src_file)
+        zf.add('replaced.txt', src_file)
+      end
+
+      ::Zip.default_compression = Zlib::NO_COMPRESSION
+      ::Zip::File.open(test_zip) do |zf|
+        assert_equal(contents, zf.read('existing.txt'))
+        zf.replace(zf.find_entry('replaced.txt'), src_file)
+      end
+
+      ::Zip.default_compression = Zlib::DEFAULT_COMPRESSION
+      ::Zip::File.open(test_zip) do |zf|
+        assert_equal(::Zip::Entry::DEFLATED, zf.find_entry('existing.txt').compression_method)
+        assert_equal(contents, zf.read('existing.txt'))
+        assert_equal(::Zip::Entry::STORED, zf.find_entry('replaced.txt').compression_method)
+        assert_equal(contents, zf.read('replaced.txt'))
+      end
+    end
+  end
+
   def test_add_stored
     src_file = 'test/data/file2.txt'
     entry_name = 'newEntryName.rb'
