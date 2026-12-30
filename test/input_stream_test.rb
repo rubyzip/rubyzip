@@ -278,16 +278,39 @@ class ZipInputStreamTest < Minitest::Test
 
       assert_equal(io.tap(&:rewind).read(5), zis.read(5))
 
-      # Longer than what has been read, multibyte and nil.
-      ['XXXXXXXXXX', 'é', nil].each do |data|
+      # Longer than what has been read and multibyte strings.
+      ['XXXXXXXXXX', 'é'].each do |data|
         io.ungetc(data)
         zis.ungetc(data)
         assert_equal(io.pos, zis.pos)
       end
 
+      # TruffleRuby's StringIO raises on nil; Zip::InputStream ignores it.
+      zis.ungetc(nil)
+      assert_equal(io.pos, zis.pos)
+
       rest = zis.read
       assert_equal(io.read.b, rest.b)
       assert_operator(rest.bytesize, :>, entry.size)
+    end
+  end
+
+  def test_ungetc_multibyte_integer_matches_utf8_string_io
+    ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
+      zis.get_next_entry
+      zis.read(1)
+      io = StringIO.new('abc')
+      io.read(1)
+
+      io.ungetc(0x20AC)
+      zis.ungetc(0x20AC)
+      assert_equal(io.pos, zis.pos)
+      assert_equal(io.read(3).b, zis.read(3).b)
+      assert_equal(io.pos, zis.pos)
+
+      # A byte-sized integer still pushes back one byte on a binary stream.
+      zis.ungetc(0xE9)
+      assert_equal("\\xE9".b, zis.read(1).b)
     end
   end
 
