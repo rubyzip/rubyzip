@@ -188,6 +188,23 @@ class ZipEntrySetTest < Minitest::Test
     assert_equal(entries[0, 2].sort, entry_set.glob('a/{a,b}').sort)
   end
 
+  def test_glob_directory_patterns_preserve_trailing_slash
+    entries = [
+      ::Zip::Entry.new('zf.zip', 'a/'),
+      ::Zip::Entry.new('zf.zip', 'a/b/'),
+      ::Zip::Entry.new('zf.zip', 'a/b/c/'),
+      ::Zip::Entry.new('zf.zip', 'a/b/file')
+    ]
+    entry_set = ::Zip::EntrySet.new(entries)
+
+    assert_equal(['a/'], entry_set.glob('a/').map(&:name))
+    assert_equal(['a/'], entry_set.glob('*/').map(&:name))
+    assert_equal(['a/', 'a/b/', 'a/b/c/'], entry_set.glob('**/').map(&:name))
+    assert_equal(['a/', 'a/b/', 'a/b/c/'], entry_set.glob('a/**/').map(&:name))
+    assert_equal(['a/'], entry_set.glob('*').map(&:name))
+    assert_equal(['a/b/', 'a/b/c/', 'a/b/file'], entry_set.glob('a/**/*').map(&:name))
+  end
+
   def test_push_overwrites_by_default
     zes = Zip::EntrySet.new
     entry1 = Zip::Entry.new('zf.zip', 'name1', comment: 'first')
