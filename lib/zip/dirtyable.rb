@@ -10,6 +10,11 @@ module Zip
       @dirty
     end
 
+    # Set the dirty flag for a change made without a `mark_dirty` method.
+    def dirty!
+      @dirty = true
+    end
+
     module ClassMethods # :nodoc:
       def mark_dirty(*symbols) # :nodoc:
         # Move the original method and call it after we've set the dirty flag.

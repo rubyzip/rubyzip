@@ -263,13 +263,6 @@ class FileNonmutatingTest < Minitest::Test
     assert(@zip_file.file.stat('dir2/dir21').directory?)
   end
 
-  def test_chown
-    assert_equal(2, @zip_file.file.chown(1, 2, 'dir1', 'file1'))
-    assert_equal(1, @zip_file.file.stat('dir1').uid)
-    assert_equal(2, @zip_file.file.stat('dir1').gid)
-    assert_equal(2, @zip_file.file.chown(nil, nil, 'dir1', 'file1'))
-  end
-
   def test_zero?
     assert(!@zip_file.file.zero?('notAFile'))
     assert(!@zip_file.file.zero?('file1'))

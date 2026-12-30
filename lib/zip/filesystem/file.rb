@@ -109,15 +109,42 @@ module Zip
         entry.nil? || entry.directory? ? nil : entry.size.nonzero? # rubocop:disable Style/ReturnNilInPredicateMethodDefinition
       end
 
+      # As in `::File.chown`, an ID of nil or -1 is left as it is.
       def chown(owner, group, *filenames)
+        owner = check_id(owner)
+        group = check_id(group)
+
         filenames.each do |filename|
           e = find_entry(filename)
-          e.extra.create(:iunix) unless e.extra.member?(:iunix)
-          e.extra[:iunix].uid = owner
-          e.extra[:iunix].gid = group
+          next if owner.nil? && group.nil?
+
+          # Start from a new field, as one read from a malformed field is not
+          # saved. A field is also only saved with two valid IDs.
+          old = e.extra[:iunix]
+          new = e.extra.create(:iunix)
+          new.uid = owner || valid_id(old&.uid, e.unix_uid)
+          new.gid = group || valid_id(old&.gid, e.unix_gid)
+          e.dirty!
         end
         filenames.size
       end
+
+      # Returns nil for an ID to leave as it is.
+      def check_id(id)
+        return if id.nil?
+
+        id = Integer(id)
+        return if id == -1
+        return id if ExtraField::IUnix::ID_RANGE.cover?(id)
+
+        raise RangeError, "ID does not fit in 16 bits - #{id}"
+      end
+      private :check_id
+
+      def valid_id(*ids)
+        ids.find { |id| ExtraField::IUnix::ID_RANGE.cover?(id) } || 0
+      end
+      private :valid_id
 
       def chmod(mode, *filenames)
         filenames.each do |filename|
