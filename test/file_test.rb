@@ -905,6 +905,25 @@ class ZipFileTest < Minitest::Test
     end
   end
 
+  def test_get_output_stream_uses_compression_level_of_archive
+    Dir.mktmpdir do |tmp|
+      zip_file = File.join(tmp, 'test.zip')
+      level = ::Zlib::NO_COMPRESSION
+
+      ::Zip::File.open(zip_file, create: true, compression_level: level) do |zf|
+        zf.get_output_stream('stored.txt') { |os| os.write('a' * 1024) }
+        zf.get_output_stream('deflated.txt', compression_level: 9) do |os|
+          os.write('a' * 1024)
+        end
+      end
+
+      ::Zip::File.open(zip_file) do |zf|
+        assert_equal(::Zip::Entry::STORED, zf.find_entry('stored.txt').compression_method)
+        assert_equal(::Zip::Entry::DEFLATED, zf.find_entry('deflated.txt').compression_method)
+      end
+    end
+  end
+
   def test_double_commit(filename = 'test/data/generated/double_commit_test.zip')
     ::FileUtils.touch('test/data/generated/test_double_commit1.txt')
     ::FileUtils.touch('test/data/generated/test_double_commit2.txt')
