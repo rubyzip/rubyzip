@@ -717,7 +717,8 @@ module Zip
       to_s <=> other.to_s
     end
 
-    # Returns an IO like object for the given ZipEntry.
+    # Returns an IO like object for the given ZipEntry. A directory has no
+    # content, so its stream is always empty.
     # Optional decrypter can be provided for an encrypted entry
     #
     # The decrypter is ignored if the entry is not encrypted, so a successful
@@ -746,7 +747,8 @@ module Zip
     # Warning: may behave weird with symlinks.
     def get_input_stream(decrypter: nil, &block)
       if ftype == :directory
-        yield ::Zip::NullInputStream if block
+        return yield(::Zip::NullInputStream) if block
+
         ::Zip::NullInputStream
       elsif @filepath
         case ftype
