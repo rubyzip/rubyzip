@@ -279,7 +279,7 @@ class ZipInputStreamTest < Minitest::Test
       assert_equal(io.tap(&:rewind).read(5), zis.read(5))
 
       # Longer than what has been read and multibyte strings.
-      ['XXXXXXXXXX', 'é'].each do |data|
+      %w[XXXXXXXXXX é].each do |data|
         io.ungetc(data)
         zis.ungetc(data)
         assert_equal(io.pos, zis.pos)
@@ -295,22 +295,19 @@ class ZipInputStreamTest < Minitest::Test
     end
   end
 
-  def test_ungetc_multibyte_integer_matches_utf8_string_io
+  def test_ungetc_multibyte_integer_preserves_bytes_and_position
     ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
       zis.get_next_entry
-      zis.read(1)
-      io = StringIO.new('abc')
-      io.read(1)
+      zis.read(5)
 
-      io.ungetc(0x20AC)
-      zis.ungetc(0x20AC)
-      assert_equal(io.pos, zis.pos)
-      assert_equal(io.read(3).b, zis.read(3).b)
-      assert_equal(io.pos, zis.pos)
-
-      # A byte-sized integer still pushes back one byte on a binary stream.
+      # A byte-sized integer pushes back one byte. A larger integer uses UTF-8.
       zis.ungetc(0xE9)
-      assert_equal("\\xE9".b, zis.read(1).b)
+      assert_equal(4, zis.pos)
+      zis.ungetc(0x20AC)
+      assert_equal(1, zis.pos)
+
+      assert_equal('€'.b + 0xE9.chr(Encoding::ASCII_8BIT), zis.read(4).b)
+      assert_equal(5, zis.pos)
     end
   end
 

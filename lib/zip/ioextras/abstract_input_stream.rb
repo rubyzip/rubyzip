@@ -183,7 +183,7 @@ module Zip
                 else
                   byte.b
                 end
-        @output_buffer = bytes + @output_buffer.b
+        @output_buffer = bytes.b + @output_buffer.b
         @pos = [@pos - bytes.bytesize, 0].max
       end
 
