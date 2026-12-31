@@ -353,13 +353,19 @@ module Zip
     # Renames the specified entry. If +entry+ is a name (rather than a
     # Zip::Entry) and Zip.allow_duplicate_entry_names is on, every entry
     # matching that name is renamed. Pass the specific Zip::Entry to rename
-    # only that one.
+    # only that one. The new name of a directory entry always ends in a slash,
+    # which is added if it is missing.
     def rename(entry, new_name, &continue_on_exists_proc)
       found_entries = resolve_entries(entry)
       check_entry_exists(new_name, continue_on_exists_proc, 'rename')
       found_entries.each do |found_entry|
         @cdir.delete(found_entry)
-        found_entry.name = new_name
+        found_entry.name =
+          if found_entry.directory? && !new_name.end_with?('/')
+            "#{new_name}/"
+          else
+            new_name
+          end
         @cdir << found_entry
       end
     end

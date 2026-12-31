@@ -781,6 +781,27 @@ class ZipFileTest < Minitest::Test
     FileUtils.rm_f(zf_name)
   end
 
+  def test_rename_directory_keeps_the_trailing_slash
+    zip = ::Zip::File.open_buffer(create: true)
+    zip.mkdir('docs')
+    zip.mkdir('images')
+    zip.rename('docs', 'manual')
+    zip.rename('images/', 'pictures/')
+    buffer = zip.write_buffer
+
+    ::Zip::File.open_buffer(buffer) do |zf|
+      assert_equal(['manual/', 'pictures/'], zf.entries.map(&:name))
+      assert(zf.entries.all?(&:directory?))
+    end
+
+    # An input stream only has the name to tell directories from files.
+    buffer.rewind
+    ::Zip::InputStream.open(buffer) do |zis|
+      assert_predicate(zis.get_next_entry, :directory?)
+      assert_predicate(zis.get_next_entry, :directory?)
+    end
+  end
+
   def test_rename_to_existing_entry
     old_entries = nil
     ::Zip::File.open(TEST_ZIP.zip_name) { |zf| old_entries = zf.entries }
