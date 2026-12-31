@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'stringio'
+
 require_relative 'test_helper'
 require_relative 'helpers/assert_entry'
 require_relative 'helpers/crafted_archives'
@@ -249,6 +251,63 @@ class ZipInputStreamTest < Minitest::Test
       first_line.reverse.bytes.each { |b| zis.ungetc(b) }
       assert_equal('#!/usr/bin/env ruby', zis.gets(chomp: true))
       assert_equal('$VERBOSE =', zis.read(10))
+    end
+  end
+
+  def test_ungetc_moves_pos_back
+    ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
+      zis.get_next_entry
+      first_char = zis.read(1)
+      zis.ungetc(first_char)
+      assert_equal(0, zis.pos)
+      assert_equal(first_char, zis.read(1))
+      assert_equal(1, zis.pos)
+
+      # As with StringIO, pos never goes below zero.
+      zis.ungetc(first_char)
+      zis.ungetc('a')
+      assert_equal(0, zis.pos)
+    end
+  end
+
+  def test_ungetc_string_matches_string_io
+    ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
+      entry = zis.get_next_entry
+      io = StringIO.new(zis.read)
+      zis.rewind
+
+      assert_equal(io.tap(&:rewind).read(5), zis.read(5))
+
+      # Longer than what has been read and multibyte strings.
+      %w[XXXXXXXXXX é].each do |data|
+        io.ungetc(data)
+        zis.ungetc(data)
+        assert_equal(io.pos, zis.pos)
+      end
+
+      # TruffleRuby's StringIO raises on nil; Zip::InputStream ignores it.
+      zis.ungetc(nil)
+      assert_equal(io.pos, zis.pos)
+
+      rest = zis.read
+      assert_equal(io.read.b, rest.b)
+      assert_operator(rest.bytesize, :>, entry.size)
+    end
+  end
+
+  def test_ungetc_multibyte_integer_preserves_bytes_and_position
+    ::Zip::InputStream.open(TestZipFile::TEST_ZIP2.zip_name) do |zis|
+      zis.get_next_entry
+      zis.read(5)
+
+      # A byte-sized integer pushes back one byte. A larger integer uses UTF-8.
+      zis.ungetc(0xE9)
+      assert_equal(4, zis.pos)
+      zis.ungetc(0x20AC)
+      assert_equal(1, zis.pos)
+
+      assert_equal('€'.b + 0xE9.chr(Encoding::ASCII_8BIT), zis.read(4).b)
+      assert_equal(5, zis.pos)
     end
   end
 

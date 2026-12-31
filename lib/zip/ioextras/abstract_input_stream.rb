@@ -172,8 +172,19 @@ module Zip
       end
 
       def ungetc(byte) # :nodoc:
+        return if byte.nil?
+
         compact_output_buffer
-        @output_buffer = byte.chr + @output_buffer
+        # Strings are pushed back whole. Preserve byte values for binary streams,
+        # and encode larger integer code points as UTF-8 characters.
+        bytes = if byte.kind_of?(Integer)
+                  encoding = @internal_encoding || (byte > 255 ? Encoding::UTF_8 : Encoding::ASCII_8BIT)
+                  byte.chr(encoding)
+                else
+                  byte.b
+                end
+        @output_buffer = bytes.b + @output_buffer.b
+        @pos = [@pos - bytes.bytesize, 0].max
       end
 
       def flush # :nodoc:
