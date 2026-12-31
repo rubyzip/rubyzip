@@ -66,6 +66,27 @@ class DOSTimeTest < Minitest::Test
     refute(dos_time.absolute_time?)
   end
 
+  def test_parse_binary_dos_format_clamps_out_of_range_fields
+    # A zero date, as written by some archivers, is the DOS epoch.
+    assert_equal(Zip::DOSTime.local(1980, 1, 1, 0, 0, 0),
+                 Zip::DOSTime.parse_binary_dos_format(0, 0))
+
+    # Month, day, hour, minute and second fields can all hold values
+    # past the end of their ranges; clamp them instead of raising.
+    dos_date = (13 << 5) | 31
+    dos_time = (31 << 11) | (63 << 5) | 31
+    assert_equal(Zip::DOSTime.local(1980, 12, 31, 23, 59, 58),
+                 Zip::DOSTime.parse_binary_dos_format(dos_date, dos_time))
+
+    # The day is clamped to the end of its month, leap years included.
+    feb_31_2023 = ((2023 - 1980) << 9) | (2 << 5) | 31
+    feb_31_2024 = ((2024 - 1980) << 9) | (2 << 5) | 31
+    assert_equal(Zip::DOSTime.local(2023, 2, 28, 0, 0, 0),
+                 Zip::DOSTime.parse_binary_dos_format(feb_31_2023, 0))
+    assert_equal(Zip::DOSTime.local(2024, 2, 29, 0, 0, 0),
+                 Zip::DOSTime.parse_binary_dos_format(feb_31_2024, 0))
+  end
+
   def test_at
     time = Time.at(1_641_038_400)
     dos_time = Zip::DOSTime.at(1_641_038_400)

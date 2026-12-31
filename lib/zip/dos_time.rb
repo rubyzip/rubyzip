@@ -75,17 +75,36 @@ module Zip
     end
 
     def self.parse_binary_dos_format(bin_dos_date, bin_dos_time)
-      second = 2 * (0b11111 & bin_dos_time)
-      minute = (0b11111100000 & bin_dos_time) >> 5
-      hour   = (0b1111100000000000 & bin_dos_time) >> 11
-      day    = (0b11111 & bin_dos_date)
-      month  = (0b111100000 & bin_dos_date) >> 5
+      # The fields are wide enough to hold values that are not valid
+      # dates or times (a zero date is written by some archivers, and
+      # the month, day, hour and minute fields can all exceed their
+      # ranges). Clamp each field into range, as the writers above do,
+      # rather than raising ArgumentError for the whole archive; a
+      # universal time extra field, when present, still carries the
+      # real time.
+      second = [2 * (0b11111 & bin_dos_time), 58].min
+      minute = [(0b11111100000 & bin_dos_time) >> 5, 59].min
+      hour   = [(0b1111100000000000 & bin_dos_time) >> 11, 23].min
+      month  = ((0b111100000 & bin_dos_date) >> 5).clamp(1, 12)
       year   = ((0b1111111000000000 & bin_dos_date) >> 9) + 1980
+      day    = (0b11111 & bin_dos_date).clamp(1, days_in_month(year, month))
 
       time = local(year, month, day, hour, minute, second)
       time.absolute_time = false
       time
     end
+
+    def self.days_in_month(year, month)
+      case month
+      when 2
+        (year % 4).zero? && (!(year % 100).zero? || (year % 400).zero?) ? 29 : 28
+      when 4, 6, 9, 11
+        30
+      else
+        31
+      end
+    end
+    private_class_method :days_in_month
   end
 end
 
