@@ -79,12 +79,19 @@ class DOSTimeTest < Minitest::Test
                  Zip::DOSTime.parse_binary_dos_format(dos_date, dos_time))
 
     # The day is clamped to the end of its month, leap years included.
-    feb_31_2023 = ((2023 - 1980) << 9) | (2 << 5) | 31
-    feb_31_2024 = ((2024 - 1980) << 9) | (2 << 5) | 31
+    feb31_non_leap = ((2023 - 1980) << 9) | (2 << 5) | 31
+    feb31_leap = ((2024 - 1980) << 9) | (2 << 5) | 31
     assert_equal(Zip::DOSTime.local(2023, 2, 28, 0, 0, 0),
-                 Zip::DOSTime.parse_binary_dos_format(feb_31_2023, 0))
+                 Zip::DOSTime.parse_binary_dos_format(feb31_non_leap, 0))
     assert_equal(Zip::DOSTime.local(2024, 2, 29, 0, 0, 0),
-                 Zip::DOSTime.parse_binary_dos_format(feb_31_2024, 0))
+                 Zip::DOSTime.parse_binary_dos_format(feb31_leap, 0))
+
+    # Out-of-range fields are still reported as invalid, so callers
+    # can warn about them (Zip.warn_invalid_date) even though parsing
+    # no longer raises.
+    refute(Zip::DOSTime.valid_binary_dos_format?(0, 0))
+    refute(Zip::DOSTime.valid_binary_dos_format?(dos_date, dos_time))
+    assert(Zip::DOSTime.valid_binary_dos_format?((1 << 5) | 1, 0))
   end
 
   def test_at
