@@ -74,18 +74,52 @@ module Zip
       new(time.year, time.month, time.day, time.hour, time.min, time.sec, offset)
     end
 
-    def self.parse_binary_dos_format(bin_dos_date, bin_dos_time)
-      second = 2 * (0b11111 & bin_dos_time)
-      minute = (0b11111100000 & bin_dos_time) >> 5
-      hour   = (0b1111100000000000 & bin_dos_time) >> 11
-      day    = (0b11111 & bin_dos_date)
-      month  = (0b111100000 & bin_dos_date) >> 5
-      year   = ((0b1111111000000000 & bin_dos_date) >> 9) + 1980
+    # The fields are wide enough to hold values that are not valid
+    # dates or times (a zero date is written by some archivers, and
+    # the month, day, hour and minute fields can all exceed their
+    # ranges).
+    def self.valid_binary_dos_format?(bin_dos_date, bin_dos_time)
+      year, month, day, hour, minute, second = dos_fields(bin_dos_date, bin_dos_time)
+      month.between?(1, 12) && day.between?(1, days_in_month(year, month)) &&
+        hour <= 23 && minute <= 59 && second <= 58
+    end
 
-      time = local(year, month, day, hour, minute, second)
+    def self.parse_binary_dos_format(bin_dos_date, bin_dos_time)
+      # Clamp each field into range, as the writers above do, rather
+      # than raising ArgumentError for the whole archive; a universal
+      # time extra field, when present, still carries the real time.
+      # Callers that want to report an out-of-range date (see
+      # Zip.warn_invalid_date) can check valid_binary_dos_format?.
+      year, month, day, hour, minute, second = dos_fields(bin_dos_date, bin_dos_time)
+      month = month.clamp(1, 12)
+      day = day.clamp(1, days_in_month(year, month))
+
+      time = local(year, month, day, [hour, 23].min, [minute, 59].min, [second, 58].min)
       time.absolute_time = false
       time
     end
+
+    def self.dos_fields(bin_dos_date, bin_dos_time)
+      [((0b1111111000000000 & bin_dos_date) >> 9) + DOS_EPOCH_YEAR,
+       (0b111100000 & bin_dos_date) >> 5,
+       0b11111 & bin_dos_date,
+       (0b1111100000000000 & bin_dos_time) >> 11,
+       (0b11111100000 & bin_dos_time) >> 5,
+       2 * (0b11111 & bin_dos_time)]
+    end
+    private_class_method :dos_fields
+
+    def self.days_in_month(year, month)
+      case month
+      when 2
+        (year % 4).zero? && (!(year % 100).zero? || (year % 400).zero?) ? 29 : 28
+      when 4, 6, 9, 11
+        30
+      else
+        31
+      end
+    end
+    private_class_method :days_in_month
   end
 end
 

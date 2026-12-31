@@ -860,6 +860,10 @@ module Zip
     end
 
     def set_time(binary_dos_date, binary_dos_time)
+      if ::Zip.warn_invalid_date &&
+         !::Zip::DOSTime.valid_binary_dos_format?(binary_dos_date, binary_dos_time)
+        warn 'WARNING: invalid date/time in zip entry.'
+      end
       @time = ::Zip::DOSTime.parse_binary_dos_format(binary_dos_date, binary_dos_time)
     rescue ArgumentError
       warn 'WARNING: invalid date/time in zip entry.' if ::Zip.warn_invalid_date
