@@ -66,6 +66,29 @@ class DirectoryTest < Minitest::Test
     end
   end
 
+  def test_chdir_with_a_block
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      result = zf.dir.chdir('dir1') do |name|
+        assert_equal('dir1', name)
+        assert_equal('/dir1', zf.dir.pwd)
+        zf.dir.entries('.').sort
+      end
+
+      assert_equal(%w[dir11 file11 file12], result)
+      assert_equal('/', zf.dir.pwd)
+    end
+  end
+
+  def test_chdir_restores_the_previous_directory_when_the_block_raises
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.dir.chdir('dir1')
+      assert_raises(RuntimeError) do
+        zf.dir.chdir('dir11') { raise 'inside dir11' }
+      end
+      assert_equal('/dir1', zf.dir.pwd)
+    end
+  end
+
   def test_foreach
     ::Zip::File.open(TEST_ZIP) do |zf|
       block_called = false
