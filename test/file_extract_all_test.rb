@@ -50,6 +50,24 @@ class ZipFileExtractAllTest < Minitest::Test
     assert ::File.directory?(::File.join(DEST_DIR, 'empty_subdir'))
   end
 
+  def test_extract_all_before_saving
+    Zip::File.open(ZIP_PATH) do |zf|
+      zf.add('added.txt', ::File.join(SRC_DIR, 'top.txt'))
+      zf.get_output_stream('subdir/nested.txt') { |os| os.write('changed') }
+      zf.get_output_stream('new/written.txt') { |os| os.write('written') }
+      zf.extract_all(DEST_DIR)
+    end
+
+    {
+      'top.txt'           => 'top level file',
+      'added.txt'         => 'top level file',
+      'subdir/nested.txt' => 'changed',
+      'new/written.txt'   => 'written'
+    }.each do |name, content|
+      assert_equal content, ::File.read(::File.join(DEST_DIR, name))
+    end
+  end
+
   def test_extract_all_creates_missing_intermediate_directories
     # A hand-built archive with only file entries and nested paths - no
     # explicit directory entries at all.

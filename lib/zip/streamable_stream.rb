@@ -38,6 +38,12 @@ module Zip
       end
     end
 
+    # The wrapped entry only knows about data that is already in an archive, or
+    # in a file that was added to it, so tell it where the new data is.
+    def extract(...)
+      __getobj__.extract_from(get_input_stream(&:path), ...)
+    end
+
     def write_to_zip_output_stream(output_stream)
       output_stream.put_next_entry(self)
       get_input_stream { |is| ::Zip::IOExtras.copy_stream(output_stream, is) }

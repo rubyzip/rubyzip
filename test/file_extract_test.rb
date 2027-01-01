@@ -252,6 +252,109 @@ class ZipFileExtractTest < Minitest::Test
     end
   end
 
+  def test_extract_added_file_before_saving
+    Dir.mktmpdir do |dir|
+      # More than is read at once, and nothing at all.
+      { 'big.bin' => 'rubyzip' * 10_000, 'empty.txt' => '' }.each do |name, content|
+        src = ::File.join(dir, "src-#{name}")
+        ::File.binwrite(src, content)
+
+        ::Zip::File.open_buffer(zip_with_entry('first.txt', 'first')) do |zf|
+          zf.add(name, src)
+          zf.extract(name, destination_directory: dir)
+        end
+
+        assert_equal(content, ::File.binread(::File.join(dir, name)))
+      end
+    end
+  end
+
+  def test_extract_added_file_that_has_changed_before_saving
+    Dir.mktmpdir do |dir|
+      src = ::File.join(dir, 'src.txt')
+      ::File.write(src, 'old')
+
+      ::Zip::File.open_buffer(create: true) do |zf|
+        zf.add('new.txt', src)
+        ::File.write(src, 'new content')
+        zf.extract('new.txt', destination_directory: dir)
+      end
+
+      assert_equal('new content', ::File.read(::File.join(dir, 'new.txt')))
+    end
+  end
+
+  def test_extract_added_file_over_itself_before_saving
+    Dir.mktmpdir do |dir|
+      src = ::File.join(dir, 'src.txt')
+      ::File.write(src, 'content')
+
+      ::Zip::File.open_buffer(create: true) do |zf|
+        zf.add('src.txt', src)
+        zf.extract('src.txt', destination_directory: dir) { true }
+      end
+
+      assert_equal('content', ::File.read(src))
+    end
+  end
+
+  def test_extract_written_entry_before_saving
+    [::Zip::Entry::DEFLATED, ::Zip::Entry::STORED].each do |compression_method|
+      Dir.mktmpdir do |dir|
+        ::Zip::File.open_buffer(zip_with_entry('first.txt', 'first')) do |zf|
+          ['first.txt', 'new.txt'].each do |name|
+            zf.get_output_stream(name, compression_method: compression_method) do |os|
+              os.write("new #{name}")
+            end
+
+            zf.extract(name, destination_directory: dir)
+            assert_equal("new #{name}", ::File.read(::File.join(dir, name)))
+
+            # The entry must still be usable after it has been extracted.
+            assert_equal("new #{name}", zf.read(name))
+          end
+
+          saved = ::Zip::File.open_buffer(zf.write_buffer)
+          assert_equal('new first.txt', saved.read('first.txt'))
+          assert_equal('new new.txt', saved.read('new.txt'))
+        end
+      end
+    end
+  end
+
+  # An added file can be written to before it is saved. Its new contents are
+  # the ones to extract, not those of the file that was added.
+  def test_extract_added_file_that_is_written_to_before_saving
+    Dir.mktmpdir do |dir|
+      src = ::File.join(dir, 'src.txt')
+      ::File.write(src, 'added')
+
+      ::Zip::File.open_buffer(create: true) do |zf|
+        zf.add('new.txt', src)
+        zf.get_output_stream(zf.get_entry('new.txt')) { |os| os.write('written') }
+        zf.extract('new.txt', destination_directory: dir)
+      end
+
+      assert_equal('written', ::File.read(::File.join(dir, 'new.txt')))
+      assert_equal('added', ::File.read(src))
+    end
+  end
+
+  def test_extract_entry_that_is_open_for_writing
+    Dir.mktmpdir do |dir|
+      zf = ::Zip::File.open_buffer(create: true)
+      os = zf.get_output_stream('new.txt')
+      os.write('half')
+
+      assert_raises(StandardError) { zf.extract('new.txt', destination_directory: dir) }
+      refute(::File.exist?(::File.join(dir, 'new.txt')))
+
+      os.close
+      zf.extract('new.txt', destination_directory: dir)
+      assert_equal('half', ::File.read(::File.join(dir, 'new.txt')))
+    end
+  end
+
   private
 
   def zip_with_entry(name, content = nil)
