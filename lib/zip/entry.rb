@@ -351,6 +351,17 @@ module Zip
       self
     end
 
+    # Extracts this entry, as #extract does, but with the contents of the file
+    # at `filepath`. This is for entries whose new contents have been written to
+    # a temporary file, but have not been saved to the archive yet.
+    def extract_from(filepath, ...) # :nodoc:
+      original_filepath = @filepath
+      @filepath = filepath
+      extract(...)
+    ensure
+      @filepath = original_filepath
+    end
+
     # Returns the absolute path that `entry_path` would be extracted to within
     # `destination_directory`, or nil if that path would fall outside of it.
     def safe_extract_path(destination_directory = '.', entry_path = @name) # :nodoc:
@@ -870,6 +881,9 @@ module Zip
         raise DestinationExistsError, dest_path
       end
 
+      # Opening the file that this entry was added from would empty it.
+      return if @filepath && ::File.identical?(@filepath, dest_path)
+
       opened = false
       begin
         ::File.open(dest_path, 'wb') do |os|
@@ -890,10 +904,14 @@ module Zip
       get_input_stream do |is|
         bytes_written = 0
         warned = false
-        while (buf = is.sysread(Decompressor::CHUNK_SIZE))
+        # Use `read`, as `sysread` raises EOFError at the end of a plain file,
+        # which is where the data is until an entry is saved to the archive.
+        while (buf = is.read(Decompressor::CHUNK_SIZE))
           os << buf
           bytes_written += buf.bytesize
-          next unless bytes_written > size && !warned
+
+          # Only data that is read from an archive has a declared size.
+          next if @filepath || warned || bytes_written <= size
 
           error = EntrySizeError.new(self)
           raise error if Zip.validate_entry_sizes
