@@ -66,6 +66,23 @@ class DirectoryTest < Minitest::Test
     end
   end
 
+  def test_chdir_defaults_to_the_archive_root
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.dir.chdir('dir1')
+      assert_equal('/', zf.dir.chdir)
+      assert_equal('/', zf.dir.pwd)
+    end
+  end
+
+  def test_chdir_without_a_directory_temporarily_visits_the_archive_root
+    ::Zip::File.open(TEST_ZIP) do |zf|
+      zf.dir.chdir('dir1')
+      result = zf.dir.chdir { |name| [name, zf.dir.pwd] }
+      assert_equal(['/', '/'], result)
+      assert_equal('/dir1', zf.dir.pwd)
+    end
+  end
+
   def test_chdir_with_a_block
     ::Zip::File.open(TEST_ZIP) do |zf|
       result = zf.dir.chdir('dir1') do |name|

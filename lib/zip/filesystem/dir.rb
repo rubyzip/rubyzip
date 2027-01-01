@@ -31,7 +31,7 @@ module Zip
       end
       alias getwd pwd
 
-      def chdir(directory_name)
+      def chdir(directory_name = '/')
         unless @file.stat(directory_name).directory?
           raise Errno::EINVAL, "Invalid argument - #{directory_name}"
         end
