@@ -31,12 +31,20 @@ module Zip
       end
       alias getwd pwd
 
-      def chdir(directory_name)
+      def chdir(directory_name = '/')
         unless @file.stat(directory_name).directory?
           raise Errno::EINVAL, "Invalid argument - #{directory_name}"
         end
 
+        previous = pwd
         @mapped_zip.pwd = @file.expand_path(directory_name)
+        return pwd unless block_given?
+
+        begin
+          yield(directory_name)
+        ensure
+          @mapped_zip.pwd = previous
+        end
       end
 
       def entries(directory_name)
